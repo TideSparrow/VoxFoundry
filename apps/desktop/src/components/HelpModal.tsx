@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import {
   AlertTriangle,
+  Cloud,
   Gauge,
   HelpCircle,
   Keyboard,
@@ -9,6 +10,10 @@ import {
   X,
 } from "lucide-react";
 import type { LocaleCode } from "../i18n/locales";
+import {
+  CLOUD_PROVIDER_GUIDE,
+  CLOUD_TTS_FAQS,
+} from "../lib/cloudProviderGuide";
 
 interface HelpModalProps {
   open: boolean;
@@ -129,6 +134,71 @@ export function HelpModal({ open, onClose, locale }: HelpModalProps) {
             </div>
           </section>
 
+          {/* Section 0b: Cloud TTS Provider Comparison & FAQ */}
+          <section
+            className="rounded-xl border p-4 space-y-3"
+            style={{
+              backgroundColor: "var(--bg-ctrl)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+              <Cloud className="h-4 w-4 text-sky-400" />
+              <span>
+                {isZh
+                  ? "语音引擎选型 · 各厂商特点与限制对比"
+                  : "TTS Engine Guide · Provider Strengths & Limits"}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {CLOUD_PROVIDER_GUIDE.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-lg border p-2.5 text-[11px] leading-relaxed"
+                  style={{
+                    backgroundColor: "var(--bg-panel)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="truncate font-semibold text-[var(--text-primary)]">
+                      {isZh ? item.nameZh : item.nameEn}
+                    </span>
+                    <span
+                      className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-semibold leading-none ${item.badgeCls}`}
+                    >
+                      {item.badge}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[10px] text-teal-400">
+                    {isZh ? `适用：${item.bestForZh}` : `Best for: ${item.bestForEn}`}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-[var(--text-secondary)]">
+                    {isZh ? `特点：${item.prosZh}` : `Pros: ${item.prosEn}`}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                    {isZh ? `限制：${item.limitsZh}` : `Limits: ${item.limitsEn}`}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5">
+              <div className="text-[11px] font-semibold text-[var(--text-primary)]">
+                {isZh ? "云端语音常见问答 (FAQ)" : "Cloud TTS FAQ"}
+              </div>
+              {CLOUD_TTS_FAQS.map((faq, idx) => (
+                <div key={idx} className="text-[11px] leading-relaxed">
+                  <div className="font-medium text-[var(--text-primary)]">
+                    Q: {isZh ? faq.qZh : faq.qEn}
+                  </div>
+                  <div className="text-[10px] text-[var(--text-secondary)]">
+                    {isZh ? faq.aZh : faq.aEn}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
           {/* Section 1: Quota & Free Tier */}
           <section
             className="rounded-xl border p-4"
@@ -153,7 +223,7 @@ export function HelpModal({ open, onClose, locale }: HelpModalProps) {
                     该能力基于微软 Edge 公开朗读服务，适合个人创作、文章配音、播客制作、有声阅读和外语学习。
                   </li>
                   <li>
-                    离线本地模型（Kokoro / Sherpa-ONNX）与自带 Key 云接口（OpenAI / Azure / MiniMax）将在后续版本作为可选引擎接入。
+                    离线本地声音克隆（F5-TTS / Qwen3-TTS）与自带 Key 云端高拟真引擎（fal.ai、豆包、MiniMax、Fish Audio、ElevenLabs、OpenAI、Azure）均可在「设置 → 语音与引擎」中按需开启。
                   </li>
                 </>
               ) : (

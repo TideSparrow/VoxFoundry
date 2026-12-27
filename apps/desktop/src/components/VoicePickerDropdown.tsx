@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   Clock,
+  Cloud,
   Loader2,
   Mic,
   Plus,
@@ -14,8 +15,13 @@ import {
   X,
 } from "lucide-react";
 import type { LocaleCode } from "../i18n/locales";
-import type { VoiceInfo } from "../lib/types";
-import { isCloudVoice } from "../lib/cloudTtsBridge";
+import type { CloudProviderId, VoiceInfo } from "../lib/types";
+import {
+  getCloudProviderBadge,
+  getCloudProviderFromVoice,
+  getCloudProviderLabel,
+  isCloudVoice,
+} from "../lib/cloudTtsBridge";
 import {
   getVoiceDisplayMeta,
   type VoiceAliasMap,
@@ -25,6 +31,7 @@ interface VoicePickerDropdownProps {
   voices: VoiceInfo[];
   myVoices?: VoiceInfo[];
   onOpenRecordMyVoice?: () => void;
+  onOpenCloudSettings?: () => void;
   favoriteVoices?: VoiceInfo[];
   favoriteVoiceIds?: Set<string>;
   recentVoices: VoiceInfo[];
@@ -62,6 +69,7 @@ export function VoicePickerDropdown({
   voices,
   myVoices = [],
   onOpenRecordMyVoice,
+  onOpenCloudSettings,
   favoriteVoices = [],
   favoriteVoiceIds,
   recentVoices,
@@ -97,6 +105,9 @@ export function VoicePickerDropdown({
   const [activeTab, setActiveTab] = useState<VoicePickerTab>(() =>
     favoriteVoices.length > 0 ? "favorites" : "recommended"
   );
+  const [cloudProviderFilter, setCloudProviderFilter] = useState<
+    CloudProviderId | "all"
+  >("all");
   const rootRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -161,6 +172,11 @@ export function VoicePickerDropdown({
         ? getVoiceDisplayMeta(activeVoice, voiceAliases, locale)
         : null,
     [activeVoice, voiceAliases, locale]
+  );
+
+  const activeCloudBadge = useMemo(
+    () => getCloudProviderBadge(selectedVoice, locale),
+    [selectedVoice, locale]
   );
 
   useEffect(() => {
@@ -229,6 +245,41 @@ export function VoicePickerDropdown({
     [voices]
   );
 
+  const cloudVoiceGroups = useMemo(() => {
+    const order: CloudProviderId[] = [
+      "fal",
+      "doubao",
+      "elevenlabs",
+      "minimax",
+      "fish",
+      "openai",
+      "azure",
+    ];
+    const map = new Map<CloudProviderId, VoiceInfo[]>();
+    for (const v of cloudVoices) {
+      const p = getCloudProviderFromVoice(v.shortName);
+      if (!p) continue;
+      const list = map.get(p) ?? [];
+      list.push(v);
+      map.set(p, list);
+    }
+    return order
+      .filter((p) => (map.get(p)?.length ?? 0) > 0)
+      .map((p) => ({
+        provider: p,
+        label: getCloudProviderLabel(p, locale),
+        voices: map.get(p)!,
+      }));
+  }, [cloudVoices, locale]);
+
+  const filteredCloudGroups = useMemo(() => {
+    if (cloudProviderFilter === "all") return cloudVoiceGroups;
+    const filtered = cloudVoiceGroups.filter(
+      (g) => g.provider === cloudProviderFilter
+    );
+    return filtered.length > 0 ? filtered : cloudVoiceGroups;
+  }, [cloudVoiceGroups, cloudProviderFilter]);
+
   const allTabVoices = useMemo(() => {
     const seen = new Set<string>();
     const ordered: VoiceInfo[] = [];
@@ -255,7 +306,7 @@ export function VoicePickerDropdown({
         count: myVoices.length,
       });
     }
-    if (cloudVoices.length > 0) {
+    if (cloudVoices.length > 0 || onOpenCloudSettings) {
       tabs.push({
         id: "cloud",
         label: locale === "zh-CN" ? "云端" : "Cloud",
@@ -289,6 +340,7 @@ export function VoicePickerDropdown({
     return tabs;
   }, [
     onOpenRecordMyVoice,
+    onOpenCloudSettings,
     myVoices.length,
     cloudVoices.length,
     locale,
@@ -321,6 +373,7 @@ export function VoicePickerDropdown({
     const isLoading = loadingPreviewVoice === v.shortName;
     const isPlaying = playingPreviewVoice === v.shortName;
     const meta = getVoiceDisplayMeta(v, voiceAliases, locale);
+    const cloudBadge = getCloudProviderBadge(v.shortName, locale);
 
     return (
       <div
@@ -355,6 +408,13 @@ export function VoicePickerDropdown({
               {v.status === "Local" && (
                 <span className="shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold bg-indigo-500/15 text-indigo-500">
                   {locale === "zh-CN" ? "本地" : "Local"}
+                </span>
+              )}
+              {cloudBadge && (
+                <span
+                  className={`shrink-0 rounded border px-1 py-0.5 text-[9px] font-semibold leading-none ${cloudBadge.className}`}
+                >
+                  {cloudBadge.label}
                 </span>
               )}
               {meta.personaTag && (
@@ -436,8 +496,19 @@ export function VoicePickerDropdown({
           color: "var(--text-primary)",
         }}
       >
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 items-center gap-1.5">
           <Volume2 className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
+          {activeCloudBadge ? (
+            <span
+              className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-semibold leading-none ${activeCloudBadge.className}`}
+            >
+              {activeCloudBadge.label}
+            </span>
+          ) : selectedVoice.startsWith("local:") ? (
+            <span className="shrink-0 rounded border border-indigo-500/25 bg-indigo-500/15 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-indigo-400">
+              {locale === "zh-CN" ? "本地" : "Local"}
+            </span>
+          ) : null}
           <span className="truncate">
             {activeMeta?.compactLabel ?? activeVoice?.friendlyName ?? selectedVoice}
           </span>
@@ -524,6 +595,9 @@ export function VoicePickerDropdown({
                     {tab.id === "myvoices" && (
                       <Mic className="h-3 w-3 shrink-0 text-teal-500" />
                     )}
+                    {tab.id === "cloud" && (
+                      <Cloud className="h-3 w-3 shrink-0 text-sky-400" />
+                    )}
                     {tab.id === "favorites" && (
                       <Star
                         className={`h-3 w-3 shrink-0 ${
@@ -560,6 +634,58 @@ export function VoicePickerDropdown({
                   No matching voices
                 </div>
               )
+            ) : activeTab === "cloud" && cloudVoiceGroups.length > 0 ? (
+              <div className="space-y-2">
+                {cloudVoiceGroups.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1 px-1 pb-1">
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setCloudProviderFilter("all")}
+                      className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition ${
+                        cloudProviderFilter === "all"
+                          ? "bg-teal-500/15 text-teal-400"
+                          : "bg-[var(--bg-ctrl)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {locale === "zh-CN" ? `全部 (${cloudVoices.length})` : `All (${cloudVoices.length})`}
+                    </button>
+                    {cloudVoiceGroups.map((g) => {
+                      const active = cloudProviderFilter === g.provider;
+                      return (
+                        <button
+                          key={g.provider}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => setCloudProviderFilter(g.provider)}
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition ${
+                            active
+                              ? "bg-teal-500/15 text-teal-400"
+                              : "bg-[var(--bg-ctrl)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {g.label} ({g.voices.length})
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {filteredCloudGroups.map((group) => (
+                  <div key={group.provider}>
+                    <div className="mb-1 flex items-center justify-between px-2 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                      <span>{group.label}</span>
+                      <span className="font-mono opacity-75">
+                        {group.voices.length}
+                      </span>
+                    </div>
+                    <div className="space-y-0.5">
+                      {group.voices.map((v) =>
+                        renderVoiceRow(v, recommendedSet.has(v.shortName))
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
             ) : currentTabVoices.length > 0 ? (
               <div className="space-y-0.5">
                 {currentTabVoices.map((v) =>
@@ -573,9 +699,13 @@ export function VoicePickerDropdown({
                     ? locale === "zh-CN"
                       ? "还没有录制个人音色"
                       : "No personal voices recorded yet"
-                    : activeTab === "favorites"
-                      ? emptyFavoritesHint
-                      : "No matching voices"}
+                    : activeTab === "cloud"
+                      ? locale === "zh-CN"
+                        ? "尚未启用云端大模型音色（支持豆包 Seed TTS 3.0、ElevenLabs、MiniMax、Fish Audio、OpenAI 等）"
+                        : "No cloud TTS provider enabled yet (Doubao Seed TTS 3.0, ElevenLabs, MiniMax, Fish Audio, OpenAI)"
+                      : activeTab === "favorites"
+                        ? emptyFavoritesHint
+                        : "No matching voices"}
                 </div>
                 {activeTab === "myvoices" && onOpenRecordMyVoice && (
                   <button
@@ -590,11 +720,44 @@ export function VoicePickerDropdown({
                     {locale === "zh-CN" ? "录制我的音色" : "Record My Voice"}
                   </button>
                 )}
+                {activeTab === "cloud" && onOpenCloudSettings && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onOpenCloudSettings();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-500"
+                  >
+                    <Cloud className="h-3.5 w-3.5" />
+                    {locale === "zh-CN" ? "去设置配置云端语音引擎" : "Configure Cloud TTS"}
+                  </button>
+                )}
               </div>
             )}
           </div>
 
-          {onOpenRecordMyVoice && (activeTab !== "myvoices" || myVoices.length > 0) && (
+          {activeTab === "cloud" && onOpenCloudSettings && cloudVoices.length > 0 && (
+            <div
+              className="shrink-0 border-t px-2.5 py-2"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenCloudSettings();
+                }}
+                className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-dashed px-2.5 py-1.5 text-[11px] font-medium text-sky-500 transition hover:bg-sky-500/10 dark:text-sky-400 sm:min-h-0"
+                style={{ borderColor: "var(--border-ctrl)" }}
+              >
+                <Cloud className="h-3 w-3" />
+                {locale === "zh-CN" ? "+ 配置 / 管理云端语音引擎" : "+ Manage Cloud TTS Engines"}
+              </button>
+            </div>
+          )}
+
+          {activeTab !== "cloud" && onOpenRecordMyVoice && (activeTab !== "myvoices" || myVoices.length > 0) && (
             <div
               className="shrink-0 border-t px-2.5 py-2"
               style={{ borderColor: "var(--border-subtle)" }}

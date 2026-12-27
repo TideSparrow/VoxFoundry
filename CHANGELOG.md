@@ -3,6 +3,28 @@
 All notable changes to **VoxFoundry** (formerly *Text to Voice Studio*) are documented here.
 The GitHub Release workflow automatically reads the matching `## vX.Y.Z` section from this file when publishing a release.
 
+## v1.3.0
+
+### What's Changed
+- **High-Fidelity Cloud TTS Expansion (`fal.ai`, Doubao Seed TTS 2.0/3.0, ElevenLabs)**:
+  - Added **fal.ai Multi-Model TTS Gateway (`fal:*`)**: unlock ByteDance Seed TTS 3.0 (`bytedance/seed-tts/v3`), MiniMax Speech 02 HD (`fal-ai/minimax/speech-02-hd`), and ElevenLabs Multilingual v2 (`fal-ai/elevenlabs/tts/multilingual-v2`) with a single `FAL_KEY`, per-model toggles, optional delivery instructions, and custom `model:voice` entries.
+  - Added **Doubao Seed TTS (`doubao:*`)** direct Volcengine OpenSpeech v3 integration with 24+ curated expressive Chinese & dialect voices (Gentle Xiaoya, Tuanzi 3.0, Xiaotian, Yunzhou 3.0, Intellectual Female, Late-Night Radio, etc.) plus custom speaker IDs.
+  - Added **ElevenLabs TTS (`elevenlabs:*`)** supporting `eleven_multilingual_v2`, `eleven_flash_v2_5`, `eleven_turbo_v2_5`, and `eleven_v3` with 12 popular built-in voices + custom cloned Voice IDs, and expanded the built-in MiniMax voice catalog.
+- **Cleaner Settings & Unmistakable Provider UX**:
+  - Grouped the Settings sidebar into **General**, **Voice & Engines**, and **Integrations & System**, and refactored **Cloud TTS (BYOK)** into a compact **Gateway vs Direct API** pill switcher showing one focused provider card at a time with live green ready indicators.
+  - Added color-coded **provider badges** (`fal.ai`, `豆包`, `MiniMax`, `Fish`, `11Labs`, `OpenAI`, `Azure`, `Local`) directly on the top Voice Picker button and voice rows, plus provider filter pills and a one-click jump to Cloud Settings inside the Cloud tab.
+  - Added a bilingual **TTS Provider Comparison & FAQ** guide (strengths, pricing/network/quota limits, and FAQs) accessible both as a collapsible drawer inside Cloud TTS Settings and in the `?` Help modal.
+
+### 更新说明
+- **接入新一代高拟真云端大模型语音引擎（`fal.ai`、豆包 Seed TTS 2.0/3.0、ElevenLabs）**：
+  - 新增 **fal.ai 语音聚合网关（`fal:*`）**：只需 1 个 `FAL_KEY`，勾选即可同时启用 **豆包 Seed TTS 3.0**、**MiniMax Speech 02 HD**、**ElevenLabs Multilingual v2** 多款高拟真大模型语音，支持自然语言语气指令与自定义 `model:voice`。
+  - 新增 **豆包语音大模型 · 火山引擎直连（`doubao:*`）**：直连 OpenSpeech v3，内置 24+ 精选中文与方言音色（温柔小雅、团子 3.0、小天、云舟 3.0、知性女声、心灵鸡汤、悠悠君子等）及自定义音色 ID。
+  - 新增 **ElevenLabs TTS（`elevenlabs:*`）**：支持 Multilingual v2 / Flash v2.5 / Turbo / v3 与自定义克隆 Voice ID，并同步扩充了 MiniMax 精选中文音色库。
+- **设置页重构与更清晰的厂商识别体验**：
+  - 设置左侧边栏整理为 **基础设置 / 语音与引擎 / 集成与系统** 3 大分组；**云端语音 (BYOK)** 升级为 **聚合网关 / 官方直连** 胶囊切换 + 单卡展示，已启用的引擎亮绿点，告别多卡片堆叠。
+  - 顶部音色按钮与下拉列表新增彩色 **厂商小徽章**（`fal.ai` / `豆包` / `MiniMax` / `Fish` / `11Labs` / `OpenAI` / `Azure` / `本地`），下拉框「云端」Tab 支持按已启用厂商一键筛选与快捷跳转设置，随时一眼分清免费 Edge 与云端额度。
+  - 新增中英双语 **各语音引擎特点、限制与 FAQ 选型指南**，在 **设置 → 云端语音** 右上角与 **左下角 `?` 帮助弹窗** 均可随时查阅。
+
 ## v1.2.0
 
 ### What's Changed

@@ -6,11 +6,107 @@ import type {
   VoiceInfo,
 } from "./types";
 
-const CLOUD_PREFIXES = ["openai:", "minimax:", "azure:", "fish:"];
+const CLOUD_PREFIXES = [
+  "fal:",
+  "doubao:",
+  "elevenlabs:",
+  "openai:",
+  "minimax:",
+  "azure:",
+  "fish:",
+];
 
 export function isCloudVoice(shortName: string): boolean {
   const s = shortName.trim();
   return CLOUD_PREFIXES.some((p) => s.startsWith(p));
+}
+
+export function getCloudProviderFromVoice(shortName: string): CloudProviderId | null {
+  const s = shortName.trim();
+  if (s.startsWith("fal:")) return "fal";
+  if (s.startsWith("doubao:")) return "doubao";
+  if (s.startsWith("elevenlabs:")) return "elevenlabs";
+  if (s.startsWith("minimax:")) return "minimax";
+  if (s.startsWith("fish:")) return "fish";
+  if (s.startsWith("openai:")) return "openai";
+  if (s.startsWith("azure:")) return "azure";
+  return null;
+}
+
+export function getCloudProviderLabel(
+  provider: CloudProviderId,
+  locale: string
+): string {
+  const isZh = locale === "zh-CN";
+  switch (provider) {
+    case "fal":
+      return isZh ? "fal.ai 聚合网关" : "fal.ai Gateway";
+    case "doubao":
+      return isZh ? "豆包语音大模型 (Seed TTS)" : "Doubao Seed TTS";
+    case "elevenlabs":
+      return "ElevenLabs";
+    case "minimax":
+      return "MiniMax Speech";
+    case "fish":
+      return "Fish Audio";
+    case "openai":
+      return "OpenAI TTS";
+    case "azure":
+      return "Azure Speech";
+  }
+}
+
+export function getCloudProviderBadge(
+  shortName: string,
+  locale: string
+): { provider: CloudProviderId; label: string; className: string } | null {
+  const provider = getCloudProviderFromVoice(shortName);
+  if (!provider) return null;
+  const isZh = locale === "zh-CN";
+  switch (provider) {
+    case "fal":
+      return {
+        provider,
+        label: "fal.ai",
+        className: "bg-sky-500/15 text-sky-400 border-sky-500/25",
+      };
+    case "doubao":
+      return {
+        provider,
+        label: isZh ? "豆包" : "Doubao",
+        className: "bg-amber-500/15 text-amber-400 border-amber-500/25",
+      };
+    case "elevenlabs":
+      return {
+        provider,
+        label: "11Labs",
+        className: "bg-violet-500/15 text-violet-400 border-violet-500/25",
+      };
+    case "minimax":
+      return {
+        provider,
+        label: "MiniMax",
+        className: "bg-rose-500/15 text-rose-400 border-rose-500/25",
+      };
+    case "fish":
+      return {
+        provider,
+        label: "Fish",
+        className: "bg-cyan-500/15 text-cyan-400 border-cyan-500/25",
+      };
+    case "openai":
+      return {
+        provider,
+        label: "OpenAI",
+        className: "bg-emerald-500/15 text-emerald-400 border-emerald-500/25",
+      };
+    case "azure":
+      return {
+        provider,
+        label: "Azure",
+        className: "bg-blue-500/15 text-blue-400 border-blue-500/25",
+      };
+  }
 }
 
 export function isFishAudioVoice(shortName: string): boolean {
@@ -87,6 +183,38 @@ export function defaultCloudTtsConfig(): CloudTtsConfig {
       apiKey: "",
       baseUrl: "https://api.fish.audio",
       model: "s1",
+      customVoices: [],
+    },
+    doubao: {
+      enabled: false,
+      mode: "volcengine",
+      apiKey: "",
+      appId: "",
+      resourceId: "seed-tts-2.0",
+      baseUrl: "https://openspeech.bytedance.com/api/v3/tts/unidirectional",
+      falModel: "bytedance/seed-tts/v3",
+      voiceInstruction: "",
+      customVoices: [],
+    },
+    elevenlabs: {
+      enabled: false,
+      apiKey: "",
+      baseUrl: "https://api.elevenlabs.io",
+      modelId: "eleven_multilingual_v2",
+      stability: 0.5,
+      similarityBoost: 0.75,
+      customVoices: [],
+    },
+    fal: {
+      enabled: false,
+      apiKey: "",
+      defaultModel: "bytedance/seed-tts/v3",
+      enabledModels: [
+        "bytedance/seed-tts/v3",
+        "fal-ai/minimax/speech-02-hd",
+        "fal-ai/elevenlabs/tts/multilingual-v2",
+      ],
+      voiceInstruction: "",
       customVoices: [],
     },
   };

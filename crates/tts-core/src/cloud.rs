@@ -1,8 +1,10 @@
 use std::time::{Duration, Instant};
 
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use uuid::Uuid;
 
 use crate::edge::{BoundaryEvent, BoundaryKind, RawSynthesisOutput, SynthesizeRequest, VoiceInfo};
 use crate::engine::{parse_rate_multiplier, EngineFuture, TtsEngine};
@@ -12,6 +14,9 @@ pub const OPENAI_VOICE_PREFIX: &str = "openai:";
 pub const MINIMAX_VOICE_PREFIX: &str = "minimax:";
 pub const AZURE_VOICE_PREFIX: &str = "azure:";
 pub const FISH_AUDIO_VOICE_PREFIX: &str = "fish:";
+pub const DOUBAO_VOICE_PREFIX: &str = "doubao:";
+pub const ELEVENLABS_VOICE_PREFIX: &str = "elevenlabs:";
+pub const FAL_VOICE_PREFIX: &str = "fal:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -20,6 +25,9 @@ pub enum CloudProvider {
     MiniMax,
     Azure,
     FishAudio,
+    Doubao,
+    ElevenLabs,
+    Fal,
 }
 
 impl CloudProvider {
@@ -29,6 +37,9 @@ impl CloudProvider {
             Self::MiniMax => "minimax",
             Self::Azure => "azure",
             Self::FishAudio => "fish",
+            Self::Doubao => "doubao",
+            Self::ElevenLabs => "elevenlabs",
+            Self::Fal => "fal",
         }
     }
 
@@ -38,6 +49,9 @@ impl CloudProvider {
             "minimax" => Some(Self::MiniMax),
             "azure" => Some(Self::Azure),
             "fish" | "fishaudio" | "fish_audio" | "fish-audio" => Some(Self::FishAudio),
+            "doubao" | "volcengine" | "bytedance" | "seed-tts" => Some(Self::Doubao),
+            "elevenlabs" | "eleven_labs" | "eleven-labs" | "11labs" => Some(Self::ElevenLabs),
+            "fal" | "fal.ai" | "fal-ai" => Some(Self::Fal),
             _ => None,
         }
     }
@@ -67,6 +81,24 @@ pub fn detect_cloud_provider(voice: &str) -> Option<(CloudProvider, &str)> {
         let id = rest.trim();
         if !id.is_empty() {
             return Some((CloudProvider::FishAudio, id));
+        }
+    }
+    if let Some(rest) = trimmed.strip_prefix(DOUBAO_VOICE_PREFIX) {
+        let id = rest.trim();
+        if !id.is_empty() {
+            return Some((CloudProvider::Doubao, id));
+        }
+    }
+    if let Some(rest) = trimmed.strip_prefix(ELEVENLABS_VOICE_PREFIX) {
+        let id = rest.trim();
+        if !id.is_empty() {
+            return Some((CloudProvider::ElevenLabs, id));
+        }
+    }
+    if let Some(rest) = trimmed.strip_prefix(FAL_VOICE_PREFIX) {
+        let id = rest.trim();
+        if !id.is_empty() {
+            return Some((CloudProvider::Fal, id));
         }
     }
     None
@@ -271,6 +303,167 @@ impl Default for FishAudioTtsConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomCloudVoiceEntry {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub voice_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DoubaoTtsConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// `"volcengine"` (direct Volcengine OpenSpeech v3 HTTP) or `"fal"` (fal.ai `bytedance/seed-tts/v3`).
+    #[serde(default = "default_doubao_mode")]
+    pub mode: String,
+    /// Volcengine Access Token / API Key, or fal.ai `FAL_KEY` when `mode == "fal"`.
+    #[serde(default)]
+    pub api_key: String,
+    /// Optional Volcengine App ID (when using AppID + Access Token pair instead of single X-Api-Key).
+    #[serde(default)]
+    pub app_id: String,
+    /// Volcengine `X-Api-Resource-Id` (e.g. `"seed-tts-2.0"`, `"seed-tts-3.0"`, `"seed-tts-1.0"`).
+    #[serde(default = "default_doubao_resource_id")]
+    pub resource_id: String,
+    #[serde(default = "default_doubao_base_url")]
+    pub base_url: String,
+    /// fal.ai model path when `mode == "fal"` (default `"bytedance/seed-tts/v3"`).
+    #[serde(default = "default_doubao_fal_model")]
+    pub fal_model: String,
+    /// Optional natural-language delivery instruction (supported by Seed TTS 3.0 / fal.ai).
+    #[serde(default)]
+    pub voice_instruction: String,
+    #[serde(default)]
+    pub custom_voices: Vec<CustomCloudVoiceEntry>,
+}
+
+fn default_doubao_mode() -> String {
+    "volcengine".to_string()
+}
+
+fn default_doubao_resource_id() -> String {
+    "seed-tts-2.0".to_string()
+}
+
+fn default_doubao_base_url() -> String {
+    "https://openspeech.bytedance.com/api/v3/tts/unidirectional".to_string()
+}
+
+fn default_doubao_fal_model() -> String {
+    "bytedance/seed-tts/v3".to_string()
+}
+
+impl Default for DoubaoTtsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: default_doubao_mode(),
+            api_key: String::new(),
+            app_id: String::new(),
+            resource_id: default_doubao_resource_id(),
+            base_url: default_doubao_base_url(),
+            fal_model: default_doubao_fal_model(),
+            voice_instruction: String::new(),
+            custom_voices: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElevenLabsTtsConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default = "default_elevenlabs_base_url")]
+    pub base_url: String,
+    #[serde(default = "default_elevenlabs_model")]
+    pub model_id: String,
+    #[serde(default = "default_elevenlabs_stability")]
+    pub stability: f32,
+    #[serde(default = "default_elevenlabs_similarity")]
+    pub similarity_boost: f32,
+    #[serde(default)]
+    pub custom_voices: Vec<CustomCloudVoiceEntry>,
+}
+
+fn default_elevenlabs_base_url() -> String {
+    "https://api.elevenlabs.io".to_string()
+}
+
+fn default_elevenlabs_model() -> String {
+    "eleven_multilingual_v2".to_string()
+}
+
+fn default_elevenlabs_stability() -> f32 {
+    0.5
+}
+
+fn default_elevenlabs_similarity() -> f32 {
+    0.75
+}
+
+impl Default for ElevenLabsTtsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            api_key: String::new(),
+            base_url: default_elevenlabs_base_url(),
+            model_id: default_elevenlabs_model(),
+            stability: default_elevenlabs_stability(),
+            similarity_boost: default_elevenlabs_similarity(),
+            custom_voices: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FalTtsConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default = "default_fal_default_model")]
+    pub default_model: String,
+    #[serde(default = "default_fal_enabled_models")]
+    pub enabled_models: Vec<String>,
+    #[serde(default)]
+    pub voice_instruction: String,
+    #[serde(default)]
+    pub custom_voices: Vec<CustomCloudVoiceEntry>,
+}
+
+fn default_fal_default_model() -> String {
+    "bytedance/seed-tts/v3".to_string()
+}
+
+fn default_fal_enabled_models() -> Vec<String> {
+    vec![
+        "bytedance/seed-tts/v3".to_string(),
+        "fal-ai/minimax/speech-02-hd".to_string(),
+        "fal-ai/elevenlabs/tts/multilingual-v2".to_string(),
+    ]
+}
+
+impl Default for FalTtsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            api_key: String::new(),
+            default_model: default_fal_default_model(),
+            enabled_models: default_fal_enabled_models(),
+            voice_instruction: String::new(),
+            custom_voices: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudTtsConfig {
@@ -282,6 +475,12 @@ pub struct CloudTtsConfig {
     pub azure: AzureTtsConfig,
     #[serde(default)]
     pub fish: FishAudioTtsConfig,
+    #[serde(default)]
+    pub doubao: DoubaoTtsConfig,
+    #[serde(default)]
+    pub elevenlabs: ElevenLabsTtsConfig,
+    #[serde(default)]
+    pub fal: FalTtsConfig,
 }
 
 impl CloudTtsConfig {
@@ -290,6 +489,9 @@ impl CloudTtsConfig {
             || (self.minimax.enabled && !self.minimax.api_key.trim().is_empty())
             || (self.azure.enabled && !self.azure.api_key.trim().is_empty())
             || (self.fish.enabled && !self.fish.api_key.trim().is_empty())
+            || (self.doubao.enabled && !self.doubao.api_key.trim().is_empty())
+            || (self.elevenlabs.enabled && !self.elevenlabs.api_key.trim().is_empty())
+            || (self.fal.enabled && !self.fal.api_key.trim().is_empty())
     }
 
     /// Non-secret fingerprint for cache invalidation when provider settings change.
@@ -316,6 +518,26 @@ impl CloudTtsConfig {
                 "fish|{}|{}",
                 self.fish.base_url.trim(),
                 self.fish.model.trim()
+            ),
+            CloudProvider::Doubao => format!(
+                "doubao|{}|{}|{}|{}|{}",
+                self.doubao.mode.trim(),
+                self.doubao.base_url.trim(),
+                self.doubao.resource_id.trim(),
+                self.doubao.fal_model.trim(),
+                self.doubao.voice_instruction.trim()
+            ),
+            CloudProvider::ElevenLabs => format!(
+                "elevenlabs|{}|{}|{:.2}|{:.2}",
+                self.elevenlabs.base_url.trim(),
+                self.elevenlabs.model_id.trim(),
+                self.elevenlabs.stability.clamp(0.0, 1.0),
+                self.elevenlabs.similarity_boost.clamp(0.0, 1.0)
+            ),
+            CloudProvider::Fal => format!(
+                "fal|{}|{}",
+                self.fal.default_model.trim(),
+                self.fal.voice_instruction.trim()
             ),
         }
     }
@@ -1105,6 +1327,643 @@ impl TtsEngine for FishAudioTtsEngine {
 }
 
 // ---------------------------------------------------------------------------
+// Doubao / Volcengine Seed TTS 2.0 & 3.0 Engine (Official + fal.ai dual mode)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct DoubaoStreamChunk {
+    #[serde(default)]
+    code: i64,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    data: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FalAudioRef {
+    url: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct FalTtsResponse {
+    #[serde(default)]
+    audio: Option<FalAudioRef>,
+    #[serde(default)]
+    detail: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DoubaoTtsEngine {
+    http: Client,
+    config: DoubaoTtsConfig,
+}
+
+impl DoubaoTtsEngine {
+    pub fn new(config: DoubaoTtsConfig) -> Self {
+        Self {
+            http: build_http_client(),
+            config,
+        }
+    }
+
+    fn is_fal_mode(&self) -> bool {
+        self.config.mode.trim().eq_ignore_ascii_case("fal")
+    }
+
+    async fn synthesize_chunk_volcengine(
+        &self,
+        voice_id: &str,
+        text: &str,
+        rate: &str,
+    ) -> Result<(Vec<u8>, f64)> {
+        let api_key = self.config.api_key.trim();
+        if api_key.is_empty() {
+            return Err(TtsError::InvalidRequest(
+                "Doubao TTS API key / Access Token is not configured. Please add it in Settings -> Cloud TTS."
+                    .to_string(),
+            ));
+        }
+
+        let url = if self.config.base_url.trim().is_empty() {
+            default_doubao_base_url()
+        } else {
+            self.config.base_url.trim().to_string()
+        };
+
+        let resource_id = if self.config.resource_id.trim().is_empty() {
+            default_doubao_resource_id()
+        } else {
+            self.config.resource_id.trim().to_string()
+        };
+
+        // Volcengine speech_rate range: -50..=100 where 0 is 1.0x
+        let mult = parse_rate_multiplier(rate);
+        let speech_rate = ((mult - 1.0) * 100.0).round().clamp(-50.0, 100.0) as i32;
+
+        let mut req_params = json!({
+            "text": text,
+            "speaker": voice_id,
+            "audio_params": {
+                "format": "mp3",
+                "sample_rate": 24000,
+                "speech_rate": speech_rate
+            }
+        });
+
+        let instruction = self.config.voice_instruction.trim();
+        if !instruction.is_empty() {
+            let additions = json!({
+                "explicit_language": "zh",
+                "context_texts": [instruction]
+            })
+            .to_string();
+            req_params["additions"] = json!(additions);
+        }
+
+        let body = json!({
+            "user": { "uid": "edge-tts-studio" },
+            "req_params": req_params
+        });
+
+        let mut req_builder = self
+            .http
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .header("X-Api-Resource-Id", resource_id)
+            .header("X-Api-Request-Id", Uuid::new_v4().to_string());
+
+        let app_id = self.config.app_id.trim();
+        if !app_id.is_empty() {
+            req_builder = req_builder
+                .header("X-Api-App-Id", app_id)
+                .header("X-Api-Access-Key", api_key);
+        } else {
+            req_builder = req_builder.header("X-Api-Key", api_key);
+        }
+
+        let resp = req_builder
+            .json(&body)
+            .send()
+            .await
+            .map_err(TtsError::Http)?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let detail = resp.text().await.unwrap_or_default();
+            return Err(TtsError::InvalidRequest(format!(
+                "Doubao TTS returned HTTP {status}: {detail}"
+            )));
+        }
+
+        let raw_text = resp.text().await.map_err(TtsError::Http)?;
+        let mut audio_mp3 = Vec::new();
+        for line in raw_text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let json_line = trimmed.strip_prefix("data:").map(str::trim).unwrap_or(trimmed);
+            if json_line == "[DONE]" {
+                break;
+            }
+            if let Ok(chunk) = serde_json::from_str::<DoubaoStreamChunk>(json_line) {
+                if chunk.code != 0 && chunk.code != 20000000 {
+                    return Err(TtsError::InvalidRequest(format!(
+                        "Doubao TTS error ({}): {}",
+                        chunk.code, chunk.message
+                    )));
+                }
+                if let Some(b64) = chunk.data {
+                    if !b64.is_empty() {
+                        let decoded = BASE64.decode(b64.trim()).map_err(|e| {
+                            TtsError::InvalidRequest(format!(
+                                "Doubao TTS returned invalid base64 audio: {e}"
+                            ))
+                        })?;
+                        audio_mp3.extend_from_slice(&decoded);
+                    }
+                }
+            }
+        }
+
+        if audio_mp3.is_empty() {
+            return Err(TtsError::NoAudioReceived);
+        }
+        let dur = estimate_mp3_duration_secs(&audio_mp3, 128.0);
+        Ok((audio_mp3, dur))
+    }
+
+    async fn synthesize_chunk_fal(
+        &self,
+        voice_id: &str,
+        text: &str,
+        rate: &str,
+    ) -> Result<(Vec<u8>, f64)> {
+        let api_key = self.config.api_key.trim();
+        if api_key.is_empty() {
+            return Err(TtsError::InvalidRequest(
+                "fal.ai API key is not configured. Please add your FAL_KEY in Settings -> Cloud TTS."
+                    .to_string(),
+            ));
+        }
+
+        let model_path = if self.config.fal_model.trim().is_empty() {
+            default_doubao_fal_model()
+        } else {
+            self.config.fal_model.trim().trim_start_matches('/').to_string()
+        };
+        let url = format!("https://fal.run/{model_path}");
+        let speed = parse_rate_multiplier(rate).clamp(0.5, 2.0);
+
+        let mut body = json!({
+            "text": text,
+            "voice": voice_id,
+            "output_format": "mp3",
+            "sample_rate": 24000,
+            "speed": speed
+        });
+        let instruction = self.config.voice_instruction.trim();
+        if !instruction.is_empty() {
+            body["voice_instruction"] = json!(instruction);
+        }
+
+        let resp = self
+            .http
+            .post(&url)
+            .header("Authorization", format!("Key {api_key}"))
+            .header("Content-Type", "application/json")
+            .json(&body)
+            .send()
+            .await
+            .map_err(TtsError::Http)?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let detail = resp.text().await.unwrap_or_default();
+            return Err(TtsError::InvalidRequest(format!(
+                "fal.ai Seed TTS returned HTTP {status}: {detail}"
+            )));
+        }
+
+        let parsed: FalTtsResponse = resp.json().await.map_err(TtsError::Http)?;
+        let Some(audio_ref) = parsed.audio else {
+            return Err(TtsError::InvalidRequest(format!(
+                "fal.ai Seed TTS did not return an audio URL: {:?}",
+                parsed.detail
+            )));
+        };
+
+        let audio_resp = self
+            .http
+            .get(&audio_ref.url)
+            .send()
+            .await
+            .map_err(TtsError::Http)?;
+        if !audio_resp.status().is_success() {
+            return Err(TtsError::InvalidRequest(format!(
+                "Failed to download audio from fal.ai: HTTP {}",
+                audio_resp.status()
+            )));
+        }
+        let audio_mp3 = audio_resp.bytes().await.map_err(TtsError::Http)?.to_vec();
+        if audio_mp3.is_empty() {
+            return Err(TtsError::NoAudioReceived);
+        }
+        let dur = estimate_mp3_duration_secs(&audio_mp3, 128.0);
+        Ok((audio_mp3, dur))
+    }
+
+    pub async fn synthesize_request(&self, req: &SynthesizeRequest) -> Result<RawSynthesisOutput> {
+        let Some((CloudProvider::Doubao, voice_id)) = detect_cloud_provider(&req.voice) else {
+            return Err(TtsError::InvalidRequest(format!(
+                "Not a Doubao voice identifier: {}",
+                req.voice
+            )));
+        };
+
+        let chunks = split_cloud_chunks(&req.text, 600);
+        if chunks.is_empty() {
+            return Err(TtsError::EmptyText);
+        }
+
+        let mut combined_mp3 = Vec::new();
+        let mut boundaries = Vec::new();
+        let mut cursor_secs = 0.0_f64;
+
+        for chunk in chunks {
+            let (chunk_mp3, chunk_dur) = if self.is_fal_mode() {
+                self.synthesize_chunk_fal(voice_id, &chunk, &req.rate).await?
+            } else {
+                self.synthesize_chunk_volcengine(voice_id, &chunk, &req.rate)
+                    .await?
+            };
+            combined_mp3.extend_from_slice(&chunk_mp3);
+            boundaries.push(BoundaryEvent {
+                kind: BoundaryKind::Sentence,
+                offset_secs: cursor_secs,
+                duration_secs: chunk_dur,
+                text: chunk,
+            });
+            cursor_secs += chunk_dur;
+        }
+
+        Ok(RawSynthesisOutput {
+            audio_mp3: combined_mp3,
+            boundaries,
+            duration_secs: cursor_secs.max(0.1),
+        })
+    }
+}
+
+impl TtsEngine for DoubaoTtsEngine {
+    fn id(&self) -> &'static str {
+        "doubao"
+    }
+
+    fn display_name(&self) -> &'static str {
+        "Doubao Seed TTS"
+    }
+
+    fn supports_voice(&self, voice: &str) -> bool {
+        matches!(detect_cloud_provider(voice), Some((CloudProvider::Doubao, _)))
+    }
+
+    fn synthesize<'a>(&'a self, req: &'a SynthesizeRequest) -> EngineFuture<'a, RawSynthesisOutput> {
+        Box::pin(self.synthesize_request(req))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ElevenLabs TTS Engine
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct ElevenLabsTtsEngine {
+    http: Client,
+    config: ElevenLabsTtsConfig,
+}
+
+impl ElevenLabsTtsEngine {
+    pub fn new(config: ElevenLabsTtsConfig) -> Self {
+        Self {
+            http: build_http_client(),
+            config,
+        }
+    }
+
+    async fn synthesize_chunk(
+        &self,
+        voice_id: &str,
+        text: &str,
+        rate: &str,
+    ) -> Result<(Vec<u8>, f64)> {
+        let api_key = self.config.api_key.trim();
+        if api_key.is_empty() {
+            return Err(TtsError::InvalidRequest(
+                "ElevenLabs API key is not configured. Please add it in Settings -> Cloud TTS."
+                    .to_string(),
+            ));
+        }
+
+        let base = if self.config.base_url.trim().is_empty() {
+            default_elevenlabs_base_url()
+        } else {
+            self.config.base_url.trim().trim_end_matches('/').to_string()
+        };
+        let model_id = if self.config.model_id.trim().is_empty() {
+            default_elevenlabs_model()
+        } else {
+            self.config.model_id.trim().to_string()
+        };
+
+        let url = format!("{base}/v1/text-to-speech/{voice_id}?output_format=mp3_44100_128");
+        let speed = parse_rate_multiplier(rate).clamp(0.7, 1.2);
+        let body = json!({
+            "text": text,
+            "model_id": model_id,
+            "voice_settings": {
+                "stability": self.config.stability.clamp(0.0, 1.0),
+                "similarity_boost": self.config.similarity_boost.clamp(0.0, 1.0),
+                "speed": speed
+            }
+        });
+
+        let resp = self
+            .http
+            .post(&url)
+            .header("xi-api-key", api_key)
+            .header("Accept", "audio/mpeg")
+            .json(&body)
+            .send()
+            .await
+            .map_err(TtsError::Http)?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let detail = resp.text().await.unwrap_or_default();
+            return Err(TtsError::InvalidRequest(format!(
+                "ElevenLabs TTS returned HTTP {status}: {detail}"
+            )));
+        }
+
+        let audio_mp3 = resp.bytes().await.map_err(TtsError::Http)?.to_vec();
+        if audio_mp3.is_empty() {
+            return Err(TtsError::NoAudioReceived);
+        }
+        let dur = estimate_mp3_duration_secs(&audio_mp3, 128.0);
+        Ok((audio_mp3, dur))
+    }
+
+    pub async fn synthesize_request(&self, req: &SynthesizeRequest) -> Result<RawSynthesisOutput> {
+        let Some((CloudProvider::ElevenLabs, voice_id)) = detect_cloud_provider(&req.voice) else {
+            return Err(TtsError::InvalidRequest(format!(
+                "Not an ElevenLabs voice identifier: {}",
+                req.voice
+            )));
+        };
+
+        let chunks = split_cloud_chunks(&req.text, 2500);
+        if chunks.is_empty() {
+            return Err(TtsError::EmptyText);
+        }
+
+        let mut combined_mp3 = Vec::new();
+        let mut boundaries = Vec::new();
+        let mut cursor_secs = 0.0_f64;
+
+        for chunk in chunks {
+            let (chunk_mp3, chunk_dur) = self.synthesize_chunk(voice_id, &chunk, &req.rate).await?;
+            combined_mp3.extend_from_slice(&chunk_mp3);
+            boundaries.push(BoundaryEvent {
+                kind: BoundaryKind::Sentence,
+                offset_secs: cursor_secs,
+                duration_secs: chunk_dur,
+                text: chunk,
+            });
+            cursor_secs += chunk_dur;
+        }
+
+        Ok(RawSynthesisOutput {
+            audio_mp3: combined_mp3,
+            boundaries,
+            duration_secs: cursor_secs.max(0.1),
+        })
+    }
+}
+
+impl TtsEngine for ElevenLabsTtsEngine {
+    fn id(&self) -> &'static str {
+        "elevenlabs"
+    }
+
+    fn display_name(&self) -> &'static str {
+        "ElevenLabs"
+    }
+
+    fn supports_voice(&self, voice: &str) -> bool {
+        matches!(detect_cloud_provider(voice), Some((CloudProvider::ElevenLabs, _)))
+    }
+
+    fn synthesize<'a>(&'a self, req: &'a SynthesizeRequest) -> EngineFuture<'a, RawSynthesisOutput> {
+        Box::pin(self.synthesize_request(req))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// fal.ai Unified TTS Gateway (Seed TTS 3.0, MiniMax Speech 02, ElevenLabs, etc.)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct FalTtsEngine {
+    http: Client,
+    config: FalTtsConfig,
+}
+
+impl FalTtsEngine {
+    pub fn new(config: FalTtsConfig) -> Self {
+        Self {
+            http: build_http_client(),
+            config,
+        }
+    }
+
+    /// Resolve `(model_path, voice_id)` from `fal:<model_key>:<voice_id>` or `fal:<voice_id>`.
+    fn resolve_model_and_voice(&self, raw: &str) -> (String, String) {
+        if let Some((prefix, voice)) = raw.split_once(':') {
+            let model_path = match prefix.trim() {
+                "seed-tts-v3" => "bytedance/seed-tts/v3".to_string(),
+                "minimax-hd" => "fal-ai/minimax/speech-02-hd".to_string(),
+                "minimax-turbo" => "fal-ai/minimax/speech-02-turbo".to_string(),
+                "elevenlabs-v2" => "fal-ai/elevenlabs/tts/multilingual-v2".to_string(),
+                "elevenlabs-turbo" => "fal-ai/elevenlabs/tts/turbo-v2.5".to_string(),
+                other => other.trim_start_matches('/').to_string(),
+            };
+            return (model_path, voice.trim().to_string());
+        }
+        let default_model = if self.config.default_model.trim().is_empty() {
+            default_fal_default_model()
+        } else {
+            self.config.default_model.trim().trim_start_matches('/').to_string()
+        };
+        (default_model, raw.trim().to_string())
+    }
+
+    async fn synthesize_chunk(
+        &self,
+        raw_voice: &str,
+        text: &str,
+        rate: &str,
+        pitch: &str,
+    ) -> Result<(Vec<u8>, f64)> {
+        let api_key = self.config.api_key.trim();
+        if api_key.is_empty() {
+            return Err(TtsError::InvalidRequest(
+                "fal.ai API key (FAL_KEY) is not configured. Please add it in Settings -> Cloud TTS."
+                    .to_string(),
+            ));
+        }
+
+        let (model_path, voice_id) = self.resolve_model_and_voice(raw_voice);
+        let url = format!("https://fal.run/{model_path}");
+        let speed = parse_rate_multiplier(rate);
+
+        let body = if model_path.contains("minimax") {
+            json!({
+                "text": text,
+                "voice_setting": {
+                    "voice_id": voice_id,
+                    "speed": speed.clamp(0.5, 2.0),
+                    "pitch": parse_pitch_semitones(pitch)
+                }
+            })
+        } else if model_path.contains("elevenlabs") {
+            json!({
+                "text": text,
+                "voice": voice_id,
+                "stability": 0.5,
+                "similarity_boost": 0.75,
+                "speed": speed.clamp(0.7, 1.2)
+            })
+        } else {
+            let mut payload = json!({
+                "text": text,
+                "voice": voice_id,
+                "output_format": "mp3",
+                "sample_rate": 24000,
+                "speed": speed.clamp(0.5, 2.0)
+            });
+            let instruction = self.config.voice_instruction.trim();
+            if !instruction.is_empty() {
+                payload["voice_instruction"] = json!(instruction);
+            }
+            payload
+        };
+
+        let resp = self
+            .http
+            .post(&url)
+            .header("Authorization", format!("Key {api_key}"))
+            .header("Content-Type", "application/json")
+            .json(&body)
+            .send()
+            .await
+            .map_err(TtsError::Http)?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let detail = resp.text().await.unwrap_or_default();
+            return Err(TtsError::InvalidRequest(format!(
+                "fal.ai ({model_path}) returned HTTP {status}: {detail}"
+            )));
+        }
+
+        let parsed: FalTtsResponse = resp.json().await.map_err(TtsError::Http)?;
+        let Some(audio_ref) = parsed.audio else {
+            return Err(TtsError::InvalidRequest(format!(
+                "fal.ai ({model_path}) did not return an audio URL: {:?}",
+                parsed.detail
+            )));
+        };
+
+        let audio_resp = self
+            .http
+            .get(&audio_ref.url)
+            .send()
+            .await
+            .map_err(TtsError::Http)?;
+        if !audio_resp.status().is_success() {
+            return Err(TtsError::InvalidRequest(format!(
+                "Failed to download audio from fal.ai: HTTP {}",
+                audio_resp.status()
+            )));
+        }
+        let audio_mp3 = audio_resp.bytes().await.map_err(TtsError::Http)?.to_vec();
+        if audio_mp3.is_empty() {
+            return Err(TtsError::NoAudioReceived);
+        }
+        let dur = estimate_mp3_duration_secs(&audio_mp3, 128.0);
+        Ok((audio_mp3, dur))
+    }
+
+    pub async fn synthesize_request(&self, req: &SynthesizeRequest) -> Result<RawSynthesisOutput> {
+        let Some((CloudProvider::Fal, raw_voice)) = detect_cloud_provider(&req.voice) else {
+            return Err(TtsError::InvalidRequest(format!(
+                "Not a fal.ai voice identifier: {}",
+                req.voice
+            )));
+        };
+
+        let chunks = split_cloud_chunks(&req.text, 1000);
+        if chunks.is_empty() {
+            return Err(TtsError::EmptyText);
+        }
+
+        let mut combined_mp3 = Vec::new();
+        let mut boundaries = Vec::new();
+        let mut cursor_secs = 0.0_f64;
+
+        for chunk in chunks {
+            let (chunk_mp3, chunk_dur) = self
+                .synthesize_chunk(raw_voice, &chunk, &req.rate, &req.pitch)
+                .await?;
+            combined_mp3.extend_from_slice(&chunk_mp3);
+            boundaries.push(BoundaryEvent {
+                kind: BoundaryKind::Sentence,
+                offset_secs: cursor_secs,
+                duration_secs: chunk_dur,
+                text: chunk,
+            });
+            cursor_secs += chunk_dur;
+        }
+
+        Ok(RawSynthesisOutput {
+            audio_mp3: combined_mp3,
+            boundaries,
+            duration_secs: cursor_secs.max(0.1),
+        })
+    }
+}
+
+impl TtsEngine for FalTtsEngine {
+    fn id(&self) -> &'static str {
+        "fal"
+    }
+
+    fn display_name(&self) -> &'static str {
+        "fal.ai Gateway"
+    }
+
+    fn supports_voice(&self, voice: &str) -> bool {
+        matches!(detect_cloud_provider(voice), Some((CloudProvider::Fal, _)))
+    }
+
+    fn synthesize<'a>(&'a self, req: &'a SynthesizeRequest) -> EngineFuture<'a, RawSynthesisOutput> {
+        Box::pin(self.synthesize_request(req))
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Unified Cloud Synthesis Helper, Built-in Voice Catalog & Connection Test
 // ---------------------------------------------------------------------------
 
@@ -1150,6 +2009,32 @@ pub async fn synthesize_cloud_request(
                 ));
             }
             FishAudioTtsEngine::new(config.fish.clone()).synthesize(req).await
+        }
+        CloudProvider::Doubao => {
+            if !config.doubao.enabled {
+                return Err(TtsError::InvalidRequest(
+                    "Doubao Seed TTS is disabled. Enable it in Settings -> Cloud TTS.".to_string(),
+                ));
+            }
+            DoubaoTtsEngine::new(config.doubao.clone()).synthesize(req).await
+        }
+        CloudProvider::ElevenLabs => {
+            if !config.elevenlabs.enabled {
+                return Err(TtsError::InvalidRequest(
+                    "ElevenLabs TTS is disabled. Enable it in Settings -> Cloud TTS.".to_string(),
+                ));
+            }
+            ElevenLabsTtsEngine::new(config.elevenlabs.clone())
+                .synthesize(req)
+                .await
+        }
+        CloudProvider::Fal => {
+            if !config.fal.enabled {
+                return Err(TtsError::InvalidRequest(
+                    "fal.ai Gateway is disabled. Enable it in Settings -> Cloud TTS.".to_string(),
+                ));
+            }
+            FalTtsEngine::new(config.fal.clone()).synthesize(req).await
         }
     }
 }
@@ -1197,6 +2082,71 @@ pub async fn test_cloud_provider(
                 volume: "+0%".to_string(),
             }
         }
+        CloudProvider::Doubao => {
+            let is_fal = config.doubao.mode.trim().eq_ignore_ascii_case("fal");
+            let first_voice = config
+                .doubao
+                .custom_voices
+                .iter()
+                .find(|v| !v.voice_id.trim().is_empty())
+                .map(|v| v.voice_id.trim().to_string())
+                .unwrap_or_else(|| {
+                    if is_fal {
+                        "tuanzi_zh".to_string()
+                    } else {
+                        "zh_female_wenrouxiaoya_uranus_bigtts".to_string()
+                    }
+                });
+            SynthesizeRequest {
+                text: "你好，这是豆包语音大模型连接测试。".to_string(),
+                voice: format!("doubao:{first_voice}"),
+                rate: "+0%".to_string(),
+                pitch: "+0Hz".to_string(),
+                volume: "+0%".to_string(),
+            }
+        }
+        CloudProvider::ElevenLabs => {
+            let first_voice = config
+                .elevenlabs
+                .custom_voices
+                .iter()
+                .find(|v| !v.voice_id.trim().is_empty())
+                .map(|v| v.voice_id.trim().to_string())
+                .unwrap_or_else(|| "EXAVITQu4vr4xnSDxMaL".to_string());
+            SynthesizeRequest {
+                text: "Hello from VoxFoundry ElevenLabs connection test.".to_string(),
+                voice: format!("elevenlabs:{first_voice}"),
+                rate: "+0%".to_string(),
+                pitch: "+0Hz".to_string(),
+                volume: "+0%".to_string(),
+            }
+        }
+        CloudProvider::Fal => {
+            let test_voice = if config
+                .fal
+                .enabled_models
+                .iter()
+                .any(|m| m.contains("seed-tts"))
+            {
+                "fal:seed-tts-v3:tuanzi_zh".to_string()
+            } else if config
+                .fal
+                .enabled_models
+                .iter()
+                .any(|m| m.contains("minimax"))
+            {
+                "fal:minimax-hd:Wise_Woman".to_string()
+            } else {
+                "fal:elevenlabs-v2:Rachel".to_string()
+            };
+            SynthesizeRequest {
+                text: "Hello from VoxFoundry fal.ai gateway test.".to_string(),
+                voice: test_voice,
+                rate: "+0%".to_string(),
+                pitch: "+0Hz".to_string(),
+                volume: "+0%".to_string(),
+            }
+        }
     };
 
     let res = match provider {
@@ -1210,6 +2160,15 @@ pub async fn test_cloud_provider(
             .synthesize(&sample_req)
             .await,
         CloudProvider::FishAudio => FishAudioTtsEngine::new(config.fish.clone())
+            .synthesize(&sample_req)
+            .await,
+        CloudProvider::Doubao => DoubaoTtsEngine::new(config.doubao.clone())
+            .synthesize(&sample_req)
+            .await,
+        CloudProvider::ElevenLabs => ElevenLabsTtsEngine::new(config.elevenlabs.clone())
+            .synthesize(&sample_req)
+            .await,
+        CloudProvider::Fal => FalTtsEngine::new(config.fal.clone())
             .synthesize(&sample_req)
             .await,
     };
@@ -1255,6 +2214,193 @@ fn make_cloud_voice(
 pub fn cloud_voices_for_config(config: &CloudTtsConfig) -> Vec<VoiceInfo> {
     let mut out = Vec::new();
 
+    if config.fal.enabled && !config.fal.api_key.trim().is_empty() {
+        let models = if config.fal.enabled_models.is_empty() {
+            default_fal_enabled_models()
+        } else {
+            config.fal.enabled_models.clone()
+        };
+
+        if models.iter().any(|m| m.contains("seed-tts")) {
+            let seed_voices = [
+                ("fal:seed-tts-v3:tuanzi_zh", "fal · 豆包 团子 3.0 (中文)", "Female", "zh-CN"),
+                ("fal:seed-tts-v3:stokie_en", "fal · Seed TTS Stokie (EN)", "Female", "en-US"),
+                ("fal:seed-tts-v3:owen_en", "fal · Seed TTS Owen (EN)", "Male", "en-US"),
+                ("fal:seed-tts-v3:mason_en", "fal · Seed TTS Mason (EN)", "Male", "en-US"),
+                ("fal:seed-tts-v3:zendaya_en", "fal · Seed TTS Zendaya (EN)", "Female", "en-US"),
+            ];
+            for (short_name, friendly, gender, locale) in seed_voices {
+                out.push(make_cloud_voice(short_name, friendly, gender, locale, "Cloud:fal.ai"));
+            }
+        }
+
+        if models.iter().any(|m| m.contains("minimax")) {
+            let mm_voices = [
+                ("fal:minimax-hd:Wise_Woman", "fal · MiniMax Wise Woman (HD)", "Female", "multilingual"),
+                ("fal:minimax-hd:Friendly_Person", "fal · MiniMax Friendly Person (HD)", "Neutral", "multilingual"),
+                ("fal:minimax-hd:Deep_Voice_Man", "fal · MiniMax Deep Voice Man (HD)", "Male", "multilingual"),
+                ("fal:minimax-hd:Calm_Woman", "fal · MiniMax Calm Woman (HD)", "Female", "multilingual"),
+                ("fal:minimax-hd:Lively_Girl", "fal · MiniMax Lively Girl (HD)", "Female", "multilingual"),
+            ];
+            for (short_name, friendly, gender, locale) in mm_voices {
+                out.push(make_cloud_voice(short_name, friendly, gender, locale, "Cloud:fal.ai"));
+            }
+        }
+
+        if models.iter().any(|m| m.contains("elevenlabs")) {
+            let el_voices = [
+                ("fal:elevenlabs-v2:Rachel", "fal · ElevenLabs Rachel (v2)", "Female", "multilingual"),
+                ("fal:elevenlabs-v2:Aria", "fal · ElevenLabs Aria (v2)", "Female", "multilingual"),
+                ("fal:elevenlabs-v2:Sarah", "fal · ElevenLabs Sarah (v2)", "Female", "multilingual"),
+                ("fal:elevenlabs-v2:George", "fal · ElevenLabs George (v2)", "Male", "multilingual"),
+                ("fal:elevenlabs-v2:Charlie", "fal · ElevenLabs Charlie (v2)", "Male", "multilingual"),
+            ];
+            for (short_name, friendly, gender, locale) in el_voices {
+                out.push(make_cloud_voice(short_name, friendly, gender, locale, "Cloud:fal.ai"));
+            }
+        }
+
+        for entry in &config.fal.custom_voices {
+            let vid = entry.voice_id.trim();
+            if vid.is_empty() {
+                continue;
+            }
+            let display = if entry.name.trim().is_empty() {
+                format!("fal · {vid}")
+            } else {
+                format!("fal · {}", entry.name.trim())
+            };
+            out.push(make_cloud_voice(
+                &format!("fal:{vid}"),
+                &display,
+                "Neutral",
+                "multilingual",
+                "Cloud:fal.ai",
+            ));
+        }
+    }
+
+    if config.doubao.enabled && !config.doubao.api_key.trim().is_empty() {
+        let is_fal = config.doubao.mode.trim().eq_ignore_ascii_case("fal");
+        if is_fal {
+            let fal_voices = [
+                ("doubao:tuanzi_zh", "豆包 团子 3.0 (fal.ai 中文)", "Female", "zh-CN"),
+                ("doubao:stokie_en", "Seed TTS Stokie (fal.ai EN)", "Female", "en-US"),
+                ("doubao:owen_en", "Seed TTS Owen (fal.ai EN)", "Male", "en-US"),
+                ("doubao:mason_en", "Seed TTS Mason (fal.ai EN)", "Male", "en-US"),
+                ("doubao:zendaya_en", "Seed TTS Zendaya (fal.ai EN)", "Female", "en-US"),
+            ];
+            for (short_name, friendly, gender, locale) in fal_voices {
+                out.push(make_cloud_voice(
+                    short_name,
+                    friendly,
+                    gender,
+                    locale,
+                    "Cloud:Doubao",
+                ));
+            }
+        } else {
+            let doubao_voices = [
+                ("doubao:zh_female_wenrouxiaoya_uranus_bigtts", "豆包 温柔小雅 (自然治愈)", "Female", "zh-CN"),
+                ("doubao:zh_female_vv_uranus_bigtts", "豆包 Vivi (元气自然)", "Female", "zh-CN"),
+                ("doubao:zh_male_taocheng_uranus_bigtts", "豆包 小天 (沉稳清亮)", "Male", "zh-CN"),
+                ("doubao:zh_male_m191_uranus_bigtts", "豆包 云舟 (低沉磁性)", "Male", "zh-CN"),
+                ("doubao:zh_male_youyoujunzi_uranus_bigtts", "豆包 悠悠君子 (儒雅温润)", "Male", "zh-CN"),
+                ("doubao:zh_female_wenroushunv_uranus_bigtts", "豆包 温柔淑女 (知性优雅)", "Female", "zh-CN"),
+                ("doubao:zh_female_zhixingnvsheng_uranus_bigtts", "豆包 知性女声 (播客科普)", "Female", "zh-CN"),
+                ("doubao:zh_female_xinlingjitang_uranus_bigtts", "豆包 心灵鸡汤 (深夜电台)", "Female", "zh-CN"),
+                ("doubao:multi_female_tuanzi_v3_uranus_bigtts", "豆包 团子 3.0 (俏皮甜美)", "Female", "zh-CN"),
+                ("doubao:multi_male_m191_v3_uranus_bigtts", "豆包 云舟 3.0 (磁性旁白)", "Male", "zh-CN"),
+                ("doubao:zh_female_shuangkuaisisi_uranus_bigtts", "豆包 爽快思思 (自然对话)", "Female", "zh-CN"),
+                ("doubao:zh_female_tianmeixiaoyuan_uranus_bigtts", "豆包 甜美小源 (活泼亲切)", "Female", "zh-CN"),
+                ("doubao:zh_female_tianmeitaozi_uranus_bigtts", "豆包 甜美桃子 (轻快少女)", "Female", "zh-CN"),
+                ("doubao:zh_female_sajiaoxuemei_uranus_bigtts", "豆包 撒娇学妹 (灵动可爱)", "Female", "zh-CN"),
+                ("doubao:zh_female_qingxinnvsheng_uranus_bigtts", "豆包 清新女声 (干净通透)", "Female", "zh-CN"),
+                ("doubao:zh_female_wenroumama_uranus_bigtts", "豆包 温柔妈妈 (亲切暖心)", "Female", "zh-CN"),
+                ("doubao:zh_female_cancan_mars_bigtts", "豆包 灿灿 (通用热门)", "Female", "zh-CN"),
+                ("doubao:zh_male_wennuanahu_moon_bigtts", "豆包 温暖阿虎 (暖男解说)", "Male", "zh-CN"),
+                ("doubao:zh_male_shaonianzixin_moon_bigtts", "豆包 少年梓辛 (阳光少年)", "Male", "zh-CN"),
+                ("doubao:zh_male_yangguangqingnian_moon_bigtts", "豆包 阳光青年 (清朗男声)", "Male", "zh-CN"),
+                ("doubao:zh_male_jieshuoxiaoming_moon_bigtts", "豆包 解说小明 (影视解说)", "Male", "zh-CN"),
+                ("doubao:zh_female_daimengchuanmei_moon_bigtts", "豆包 呆萌川妹 (四川方言)", "Female", "zh-CN"),
+                ("doubao:zh_female_wanwanxiaohe_moon_bigtts", "豆包 湾湾小何 (台湾腔)", "Female", "zh-TW"),
+                ("doubao:zh_male_guozhoudege_moon_bigtts", "豆包 广州德哥 (粤语男声)", "Male", "zh-HK"),
+            ];
+            for (short_name, friendly, gender, locale) in doubao_voices {
+                out.push(make_cloud_voice(
+                    short_name,
+                    friendly,
+                    gender,
+                    locale,
+                    "Cloud:Doubao",
+                ));
+            }
+        }
+        for entry in &config.doubao.custom_voices {
+            let vid = entry.voice_id.trim();
+            if vid.is_empty() {
+                continue;
+            }
+            let display = if entry.name.trim().is_empty() {
+                format!("豆包 {vid}")
+            } else {
+                format!("豆包 {}", entry.name.trim())
+            };
+            out.push(make_cloud_voice(
+                &format!("doubao:{vid}"),
+                &display,
+                "Neutral",
+                "multilingual",
+                "Cloud:Doubao",
+            ));
+        }
+    }
+
+    if config.elevenlabs.enabled && !config.elevenlabs.api_key.trim().is_empty() {
+        let eleven_voices = [
+            ("elevenlabs:EXAVITQu4vr4xnSDxMaL", "ElevenLabs Sarah (Warm Confident)", "Female", "multilingual"),
+            ("elevenlabs:JBFqnCBsd6RMkjVDRZzb", "ElevenLabs George (British Storyteller)", "Male", "multilingual"),
+            ("elevenlabs:CwhRBWXzGAHq8TQ4Fs17", "ElevenLabs Roger (Deep Casual)", "Male", "multilingual"),
+            ("elevenlabs:FGY2WhTYpPnrIDTdsKH5", "ElevenLabs Laura (Upbeat Clear)", "Female", "multilingual"),
+            ("elevenlabs:IKne3meq5aSn9XLyUdCD", "ElevenLabs Charlie (Natural Conversational)", "Male", "multilingual"),
+            ("elevenlabs:Xb7hH8MSUJpSbSDYk0k2", "ElevenLabs Alice (Clear News)", "Female", "multilingual"),
+            ("elevenlabs:TX3LPaxmHKxFdv7VOQHJ", "ElevenLabs Liam (Articulate Young)", "Male", "multilingual"),
+            ("elevenlabs:XrExE9yKIg1WjnnlVkGX", "ElevenLabs Matilda (Warm Narrator)", "Female", "multilingual"),
+            ("elevenlabs:N2lVS1w4EtoT3dr4eOWO", "ElevenLabs Callum (Intense Dramatic)", "Male", "multilingual"),
+            ("elevenlabs:SAz9YHcvj6GT2YYXdXww", "ElevenLabs River (Calm Neutral)", "Neutral", "multilingual"),
+            ("elevenlabs:bIHbv24MWmeRgasZH58o", "ElevenLabs Will (Friendly Podcast)", "Male", "multilingual"),
+            ("elevenlabs:SOYHLrjzK2X1ezoPC6cr", "ElevenLabs Harry (Expressive Character)", "Male", "multilingual"),
+        ];
+        for (short_name, friendly, gender, locale) in eleven_voices {
+            out.push(make_cloud_voice(
+                short_name,
+                friendly,
+                gender,
+                locale,
+                "Cloud:ElevenLabs",
+            ));
+        }
+        for entry in &config.elevenlabs.custom_voices {
+            let vid = entry.voice_id.trim();
+            if vid.is_empty() {
+                continue;
+            }
+            let display = if entry.name.trim().is_empty() {
+                let short_id: String = vid.chars().take(10).collect();
+                format!("ElevenLabs {short_id}")
+            } else {
+                format!("ElevenLabs {}", entry.name.trim())
+            };
+            out.push(make_cloud_voice(
+                &format!("elevenlabs:{vid}"),
+                &display,
+                "Neutral",
+                "multilingual",
+                "Cloud:ElevenLabs",
+            ));
+        }
+    }
+
     if config.openai.enabled && !config.openai.api_key.trim().is_empty() {
         let openai_voices = [
             ("openai:alloy", "OpenAI Alloy (Balanced)", "Neutral", "multilingual"),
@@ -1290,6 +2436,10 @@ pub fn cloud_voices_for_config(config: &CloudTtsConfig) -> Vec<VoiceInfo> {
             ("minimax:presenter_female", "MiniMax 女性主持人 (Presenter)", "Female", "zh-CN"),
             ("minimax:audiobook_male_1", "MiniMax 男性有声书 (Audiobook)", "Male", "zh-CN"),
             ("minimax:audiobook_female_1", "MiniMax 女性有声书 (Audiobook)", "Female", "zh-CN"),
+            ("minimax:female-tianmei", "MiniMax 甜美女性 (Tianmei)", "Female", "zh-CN"),
+            ("minimax:female-chengshu", "MiniMax 成熟女性 (Chengshu)", "Female", "zh-CN"),
+            ("minimax:male-qn-badao", "MiniMax 霸道青年 (Badao)", "Male", "zh-CN"),
+            ("minimax:male-qn-daxuesheng", "MiniMax 大学生青年 (Daxuesheng)", "Male", "zh-CN"),
             ("minimax:English_expressive_narrator", "MiniMax Expressive Narrator", "Male", "en-US"),
             ("minimax:English_CalmWoman", "MiniMax Calm Woman", "Female", "en-US"),
             ("minimax:English_Trustworth_Man", "MiniMax Trustworthy Man", "Male", "en-US"),
@@ -1386,6 +2536,18 @@ mod tests {
         assert_eq!(
             detect_cloud_provider("fish:7f92f8afb8ec43bf81429cc1c9199cb1"),
             Some((CloudProvider::FishAudio, "7f92f8afb8ec43bf81429cc1c9199cb1"))
+        );
+        assert_eq!(
+            detect_cloud_provider("doubao:zh_female_wenrouxiaoya_uranus_bigtts"),
+            Some((CloudProvider::Doubao, "zh_female_wenrouxiaoya_uranus_bigtts"))
+        );
+        assert_eq!(
+            detect_cloud_provider("elevenlabs:EXAVITQu4vr4xnSDxMaL"),
+            Some((CloudProvider::ElevenLabs, "EXAVITQu4vr4xnSDxMaL"))
+        );
+        assert_eq!(
+            detect_cloud_provider("fal:seed-tts-v3:tuanzi_zh"),
+            Some((CloudProvider::Fal, "seed-tts-v3:tuanzi_zh"))
         );
         assert!(is_fish_audio_voice("fish:default"));
         assert!(!is_fish_audio_voice("azure:zh-CN-XiaoxiaoNeural"));

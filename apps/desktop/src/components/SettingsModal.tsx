@@ -535,52 +535,76 @@ export function SettingsModal({
 
   const isZh = locale === "zh-CN";
 
-  const navItems: {
-    id: SettingsSection;
-    label: string;
-    icon: typeof SlidersHorizontal;
+  const navGroups: {
+    id: string;
+    title: string;
+    items: {
+      id: SettingsSection;
+      label: string;
+      icon: typeof SlidersHorizontal;
+    }[];
   }[] = [
-    { id: "general", label: t.settingsNavGeneral, icon: SlidersHorizontal },
     {
-      id: "quickread",
-      label: isZh ? "全局划词朗读" : "Quick Read",
-      icon: AudioLines,
-    },
-    { id: "appearance", label: t.appearanceLabel, icon: Palette },
-    { id: "mcp", label: t.settingsNavMcp, icon: Plug },
-    {
-      id: "localvoice",
-      label: isZh ? "本地语音与克隆" : "Local Voice & Clone",
-      icon: Mic,
-    },
-    {
-      id: "cloudtts",
-      label: isZh ? "云端语音 (BYOK)" : "Cloud TTS (BYOK)",
-      icon: Cloud,
+      id: "basic",
+      title: isZh ? "基础设置" : "General",
+      items: [
+        { id: "general", label: t.settingsNavGeneral, icon: SlidersHorizontal },
+        { id: "appearance", label: t.appearanceLabel, icon: Palette },
+        {
+          id: "quickread",
+          label: isZh ? "全局划词朗读" : "Quick Read",
+          icon: AudioLines,
+        },
+      ],
     },
     {
-      id: "storage",
-      label:
-        locale === "zh-CN"
-          ? "云端存储 (R2 / S3)"
-          : locale === "ja"
-            ? "クラウド保存 (R2/S3)"
-            : locale === "ko"
-              ? "클라우드 저장소 (R2/S3)"
-              : locale === "es"
-                ? "Almacenamiento R2 / S3"
-                : locale === "fr"
-                  ? "Stockage R2 / S3"
-                  : "Cloud Storage (R2/S3)",
-      icon: HardDriveUpload,
+      id: "voice",
+      title: isZh ? "语音与引擎" : "Voice & Engines",
+      items: [
+        {
+          id: "cloudtts",
+          label: isZh ? "云端语音 (BYOK)" : "Cloud TTS (BYOK)",
+          icon: Cloud,
+        },
+        {
+          id: "localvoice",
+          label: isZh ? "本地语音与克隆" : "Local Voice & Clone",
+          icon: Mic,
+        },
+        {
+          id: "pronunciation",
+          label: isZh ? "发音规则与词典" : "Pronunciation Rules",
+          icon: BookOpenCheck,
+        },
+      ],
     },
     {
-      id: "pronunciation",
-      label: isZh ? "发音规则与词典" : "Pronunciation Rules",
-      icon: BookOpenCheck,
+      id: "system",
+      title: isZh ? "集成与系统" : "Integrations & System",
+      items: [
+        { id: "mcp", label: t.settingsNavMcp, icon: Plug },
+        {
+          id: "storage",
+          label:
+            locale === "zh-CN"
+              ? "云端存储 (R2 / S3)"
+              : locale === "ja"
+                ? "クラウド保存 (R2/S3)"
+                : locale === "ko"
+                  ? "클라우드 저장소 (R2/S3)"
+                  : locale === "es"
+                    ? "Almacenamiento R2 / S3"
+                    : locale === "fr"
+                      ? "Stockage R2 / S3"
+                      : "Cloud Storage (R2/S3)",
+          icon: HardDriveUpload,
+        },
+        { id: "about", label: t.settingsNavAbout, icon: Info },
+      ],
     },
-    { id: "about", label: t.settingsNavAbout, icon: Info },
   ];
+
+  const navItems = navGroups.flatMap((g) => g.items);
 
   const activeTitle =
     section === "general"
@@ -657,49 +681,58 @@ export function SettingsModal({
             </kbd>
           </div>
 
-          <nav className="flex-1 space-y-1 px-2.5 py-1">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = section === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSection(item.id)}
-                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition hover:bg-[var(--bg-hover)]"
-                  style={{
-                    backgroundColor: active
-                      ? "var(--nav-active-bg)"
-                      : undefined,
-                    color: active
-                      ? "var(--nav-active-text)"
-                      : "var(--text-secondary)",
-                  }}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </span>
+          <nav className="flex-1 space-y-3.5 overflow-y-auto px-2.5 py-1.5">
+            {navGroups.map((group) => (
+              <div key={group.id}>
+                <div className="mb-1 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] opacity-80">
+                  {group.title}
+                </div>
+                <div className="space-y-0.5">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = section === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setSection(item.id)}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition hover:bg-[var(--bg-hover)]"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--nav-active-bg)"
+                            : undefined,
+                          color: active
+                            ? "var(--nav-active-text)"
+                            : "var(--text-secondary)",
+                        }}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Icon className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </span>
 
-                  {item.id === "mcp" && !loadingInfo && mcpInfo && (
-                    <span
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                        isMcpReady ? "bg-emerald-400" : "bg-amber-400"
-                      }`}
-                    />
-                  )}
-                  {item.id === "cloudtts" && cloudVoicesCount > 0 && (
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
-                  )}
-                  {item.id === "storage" && s3StorageReady && (
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
-                  )}
-                  {item.id === "about" && updateInfo && (
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-teal-400" />
-                  )}
-                </button>
-              );
-            })}
+                        {item.id === "mcp" && !loadingInfo && mcpInfo && (
+                          <span
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                              isMcpReady ? "bg-emerald-400" : "bg-amber-400"
+                            }`}
+                          />
+                        )}
+                        {item.id === "cloudtts" && cloudVoicesCount > 0 && (
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                        )}
+                        {item.id === "storage" && s3StorageReady && (
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                        )}
+                        {item.id === "about" && updateInfo && (
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-teal-400" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </nav>
 
           <div

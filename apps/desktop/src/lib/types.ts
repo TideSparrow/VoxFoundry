@@ -259,7 +259,14 @@ export interface PronunciationRule {
   caseSensitive: boolean;
 }
 
-export type CloudProviderId = "openai" | "minimax" | "azure" | "fish";
+export type CloudProviderId =
+  | "fal"
+  | "doubao"
+  | "elevenlabs"
+  | "openai"
+  | "minimax"
+  | "azure"
+  | "fish";
 
 export interface OpenAiTtsConfig {
   enabled: boolean;
@@ -298,11 +305,50 @@ export interface FishAudioTtsConfig {
   customVoices: FishAudioVoiceEntry[];
 }
 
+export interface CustomCloudVoiceEntry {
+  name: string;
+  voiceId: string;
+}
+
+export interface DoubaoTtsConfig {
+  enabled: boolean;
+  mode: "volcengine" | "fal" | string;
+  apiKey: string;
+  appId: string;
+  resourceId: string;
+  baseUrl: string;
+  falModel: string;
+  voiceInstruction: string;
+  customVoices: CustomCloudVoiceEntry[];
+}
+
+export interface ElevenLabsTtsConfig {
+  enabled: boolean;
+  apiKey: string;
+  baseUrl: string;
+  modelId: string;
+  stability: number;
+  similarityBoost: number;
+  customVoices: CustomCloudVoiceEntry[];
+}
+
+export interface FalTtsConfig {
+  enabled: boolean;
+  apiKey: string;
+  defaultModel: string;
+  enabledModels: string[];
+  voiceInstruction: string;
+  customVoices: CustomCloudVoiceEntry[];
+}
+
 export interface CloudTtsConfig {
   openai: OpenAiTtsConfig;
   minimax: MiniMaxTtsConfig;
   azure: AzureTtsConfig;
   fish: FishAudioTtsConfig;
+  doubao: DoubaoTtsConfig;
+  elevenlabs: ElevenLabsTtsConfig;
+  fal: FalTtsConfig;
 }
 
 export interface CloudProviderTestResult {

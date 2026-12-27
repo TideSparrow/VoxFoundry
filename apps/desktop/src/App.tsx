@@ -2859,6 +2859,10 @@ export default function App() {
               onOpenRecordMyVoice={
                 inTauri ? () => setRecordMyVoiceOpen(true) : undefined
               }
+              onOpenCloudSettings={() => {
+                setSettingsInitialSection("cloudtts");
+                setSettingsOpen(true);
+              }}
               favoriteVoices={favoriteVoices}
               favoriteVoiceIds={favoriteVoiceSet}
               recentVoices={recentVoices}
@@ -5693,6 +5697,11 @@ export default function App() {
                         }
                       : undefined
                   }
+                  onOpenCloudSettings={() => {
+                    setMobileControlsOpen(false);
+                    setSettingsInitialSection("cloudtts");
+                    setSettingsOpen(true);
+                  }}
                   favoriteVoices={favoriteVoices}
                   favoriteVoiceIds={favoriteVoiceSet}
                   recentVoices={recentVoices}
