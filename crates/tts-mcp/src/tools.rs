@@ -2,11 +2,12 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 use tts_core::{
     aligner::align_block_cues,
+    audio_post::{split_mp3_by_ranges, SplitAudioRange},
     edge::{EdgeTtsClient, SynthesizeRequest, VoiceInfo},
     export::{to_cues_json, to_srt, to_vtt, CuesManifest},
     mcp_history::{
@@ -67,6 +68,11 @@ impl ToolState {
             "synthesize_speech" => self.handle_synthesize_speech(arguments).await,
             "synthesize_markdown" => self.handle_synthesize_markdown(arguments).await,
             "parse_markdown_script" => self.handle_parse_markdown_script(arguments).await,
+            "list_scenario_projects" => self.handle_list_scenario_projects(arguments).await,
+            "save_scenario_project" => self.handle_save_scenario_project(arguments).await,
+            "synthesize_scenario_project" => {
+                self.handle_synthesize_scenario_project(arguments).await
+            }
             other => Err(ToolError::UnknownTool(other.to_string())),
         }
     }
@@ -651,6 +657,564 @@ struct ParseMarkdownArgs {
     default_pitch: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpScenarioVoiceCast {
+    id: String,
+    name: String,
+    voice: String,
+    #[serde(default)]
+    rate: Option<String>,
+    #[serde(default)]
+    pitch: Option<String>,
+    #[serde(default)]
+    color: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpScenarioItem {
+    #[serde(default)]
+    id: String,
+    #[serde(default, alias = "role_id")]
+    role_id: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+    text: String,
+    #[serde(default, alias = "pause_before_ms")]
+    pause_before_ms: i32,
+    #[serde(default)]
+    voice: Option<String>,
+    #[serde(default)]
+    rate: Option<String>,
+    #[serde(default)]
+    pitch: Option<String>,
+    #[serde(default)]
+    emotion: Option<String>,
+    #[serde(default)]
+    metadata: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct McpScenarioRules {
+    #[serde(default, alias = "silence_trim_ms")]
+    silence_trim_ms: Option<u32>,
+    #[serde(default, alias = "shadowing_gap_multiplier")]
+    shadowing_gap_multiplier: Option<f32>,
+    #[serde(default, alias = "target_lufs")]
+    target_lufs: Option<f32>,
+    #[serde(default, alias = "auto_dialogue_voices")]
+    auto_dialogue_voices: bool,
+    #[serde(default, alias = "pronunciation_pack")]
+    pronunciation_pack: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpScenarioProject {
+    #[serde(default)]
+    id: String,
+    kind: String,
+    title: String,
+    #[serde(default, alias = "created_at_ms")]
+    created_at_ms: u64,
+    #[serde(default, alias = "updated_at_ms")]
+    updated_at_ms: u64,
+    #[serde(default, alias = "voice_cast")]
+    voice_cast: Vec<McpScenarioVoiceCast>,
+    #[serde(default)]
+    items: Vec<McpScenarioItem>,
+    #[serde(default)]
+    rules: McpScenarioRules,
+    #[serde(default, alias = "export_profile")]
+    export_profile: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListScenarioProjectsArgs {
+    kind: Option<String>,
+    scenarios_dir: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SaveScenarioProjectArgs {
+    id: Option<String>,
+    kind: String,
+    title: String,
+    #[serde(default)]
+    voice_cast: Vec<McpScenarioVoiceCast>,
+    #[serde(default)]
+    items: Vec<McpScenarioItem>,
+    #[serde(default)]
+    rules: McpScenarioRules,
+    export_profile: Option<String>,
+    scenarios_dir: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SynthesizeScenarioProjectArgs {
+    kind: Option<String>,
+    id: Option<String>,
+    project: Option<McpScenarioProject>,
+    output_dir: String,
+    base_name: Option<String>,
+    default_voice: Option<String>,
+    default_rate: Option<String>,
+    default_pitch: Option<String>,
+    subtitle_formats: Option<Vec<String>>,
+    #[serde(default)]
+    split_items: bool,
+    scenarios_dir: Option<String>,
+}
+
+fn default_scenarios_root(override_dir: Option<&str>) -> Result<PathBuf, ToolError> {
+    if let Some(raw) = override_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        return resolve_path(raw);
+    }
+    if let Ok(env_dir) = std::env::var("VOXFOUNDRY_SCENARIOS_DIR") {
+        if !env_dir.trim().is_empty() {
+            return resolve_path(&env_dir);
+        }
+    }
+    if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+        return Ok(PathBuf::from(home)
+            .join("Documents")
+            .join("VoxFoundry")
+            .join("scenarios"));
+    }
+    Ok(std::env::temp_dir().join("VoxFoundry").join("scenarios"))
+}
+
+fn sanitize_scenario_segment(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('-');
+    if trimmed.is_empty() {
+        "default".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn compile_mcp_scenario_to_markdown(
+    project: &McpScenarioProject,
+    default_voice: &str,
+) -> String {
+    let cast_map: HashMap<&str, &McpScenarioVoiceCast> = project
+        .voice_cast
+        .iter()
+        .map(|c| (c.id.as_str(), c))
+        .collect();
+    let mut out = String::new();
+    for item in &project.items {
+        let trimmed = item.text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let role = item.role_id.as_deref().and_then(|id| cast_map.get(id).copied());
+        let raw_voice = item
+            .voice
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| role.map(|r| r.voice.as_str()))
+            .unwrap_or(default_voice)
+            .trim();
+        let emotion = item
+            .emotion
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                item.metadata
+                    .get("emotion")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+            });
+        let voice = if let (Some(style), true) = (emotion, raw_voice.starts_with("azure:")) {
+            let base = raw_voice.split_once('@').map(|(b, _)| b).unwrap_or(raw_voice);
+            format!("{base}@{}", style.trim())
+        } else {
+            raw_voice.to_string()
+        };
+        out.push_str(&format!("<!-- voice: {voice} -->\n"));
+        if item.pause_before_ms > 0 {
+            out.push_str(&format!("<!-- pause: {}ms -->\n", item.pause_before_ms));
+        }
+        out.push_str(trimmed);
+        out.push_str("\n\n");
+    }
+    out.trim_end().to_string()
+}
+
+impl ToolState {
+    async fn handle_list_scenario_projects(&self, arguments: Value) -> Result<Value, ToolError> {
+        let args: ListScenarioProjectsArgs = serde_json::from_value(arguments)
+            .map_err(|e| ToolError::InvalidArgs(e.to_string()))?;
+        let root = default_scenarios_root(args.scenarios_dir.as_deref())?;
+        if !root.is_dir() {
+            return Ok(json!({
+                "scenariosDir": root.display().to_string(),
+                "count": 0,
+                "projects": []
+            }));
+        }
+
+        let mut dirs = Vec::new();
+        if let Some(kind) = args.kind.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let d = root.join(sanitize_scenario_segment(kind));
+            if d.is_dir() {
+                dirs.push(d);
+            }
+        } else if let Ok(entries) = std::fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                if entry.path().is_dir() {
+                    dirs.push(entry.path());
+                }
+            }
+        }
+
+        let mut projects = Vec::new();
+        for dir in dirs {
+            let Ok(files) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for file in files.flatten() {
+                let path = file.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                    continue;
+                }
+                let Ok(raw) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let Ok(proj) = serde_json::from_str::<McpScenarioProject>(&raw) else {
+                    continue;
+                };
+                projects.push(json!({
+                    "id": proj.id,
+                    "kind": proj.kind,
+                    "title": proj.title,
+                    "itemCount": proj.items.len(),
+                    "voiceCount": proj.voice_cast.len(),
+                    "exportProfile": proj.export_profile,
+                    "updatedAtMs": proj.updated_at_ms,
+                    "path": path.display().to_string(),
+                }));
+            }
+        }
+        projects.sort_by(|a, b| {
+            let au = a.get("updatedAtMs").and_then(|v| v.as_u64()).unwrap_or(0);
+            let bu = b.get("updatedAtMs").and_then(|v| v.as_u64()).unwrap_or(0);
+            bu.cmp(&au)
+        });
+
+        Ok(json!({
+            "scenariosDir": root.display().to_string(),
+            "count": projects.len(),
+            "projects": projects,
+        }))
+    }
+
+    async fn handle_save_scenario_project(&self, arguments: Value) -> Result<Value, ToolError> {
+        let args: SaveScenarioProjectArgs = serde_json::from_value(arguments)
+            .map_err(|e| ToolError::InvalidArgs(e.to_string()))?;
+        let root = default_scenarios_root(args.scenarios_dir.as_deref())?;
+        let now = now_epoch_ms();
+        let kind = sanitize_scenario_segment(&args.kind);
+        let id = args
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(sanitize_scenario_segment)
+            .unwrap_or_else(|| format!("{kind}-{now}"));
+
+        let items: Vec<McpScenarioItem> = args
+            .items
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut item)| {
+                if item.id.trim().is_empty() {
+                    item.id = format!("turn-{}", i + 1);
+                }
+                if let Some(ref em) = item.emotion {
+                    if !em.trim().is_empty() {
+                        if !item.metadata.is_object() {
+                            item.metadata = json!({});
+                        }
+                        if let Some(obj) = item.metadata.as_object_mut() {
+                            obj.insert("emotion".to_string(), json!(em.trim()));
+                        }
+                    }
+                }
+                item
+            })
+            .collect();
+
+        let export_profile = args.export_profile.unwrap_or_else(|| match kind.as_str() {
+            "podcast" => "podcast:lofi-warm:-14".to_string(),
+            "wechat-dialogue" => "dialogue:wechat-dark".to_string(),
+            _ => kind.clone(),
+        });
+
+        let project = McpScenarioProject {
+            id: id.clone(),
+            kind: kind.clone(),
+            title: args.title.trim().to_string(),
+            created_at_ms: now,
+            updated_at_ms: now,
+            voice_cast: args.voice_cast,
+            items,
+            rules: args.rules,
+            export_profile,
+        };
+
+        let dir = root.join(&kind);
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .map_err(|e| ToolError::Execution(format!("Failed to create scenario dir: {e}")))?;
+        let path = dir.join(format!("{id}.json"));
+        let json_bytes = serde_json::to_vec_pretty(&project)
+            .map_err(|e| ToolError::Execution(format!("Failed to serialize scenario: {e}")))?;
+        tokio::fs::write(&path, json_bytes)
+            .await
+            .map_err(|e| ToolError::Execution(format!("Failed to write scenario file: {e}")))?;
+
+        Ok(json!({
+            "saved": true,
+            "id": project.id,
+            "kind": project.kind,
+            "title": project.title,
+            "itemCount": project.items.len(),
+            "path": path.display().to_string(),
+            "desktopVisible": true
+        }))
+    }
+
+    async fn handle_synthesize_scenario_project(
+        &self,
+        arguments: Value,
+    ) -> Result<Value, ToolError> {
+        let args: SynthesizeScenarioProjectArgs = serde_json::from_value(arguments)
+            .map_err(|e| ToolError::InvalidArgs(e.to_string()))?;
+
+        let project = if let Some(inline) = args.project {
+            inline
+        } else {
+            let kind = args.kind.as_deref().ok_or_else(|| {
+                ToolError::InvalidArgs("Provide either `project` or both `kind` and `id`.".into())
+            })?;
+            let id = args.id.as_deref().ok_or_else(|| {
+                ToolError::InvalidArgs("Provide either `project` or both `kind` and `id`.".into())
+            })?;
+            let root = default_scenarios_root(args.scenarios_dir.as_deref())?;
+            let path = root
+                .join(sanitize_scenario_segment(kind))
+                .join(format!("{}.json", sanitize_scenario_segment(id)));
+            let raw = tokio::fs::read_to_string(&path).await.map_err(|e| {
+                ToolError::Execution(format!(
+                    "Failed to read scenario project at {}: {e}",
+                    path.display()
+                ))
+            })?;
+            serde_json::from_str::<McpScenarioProject>(&raw)
+                .map_err(|e| ToolError::Execution(format!("Invalid scenario project JSON: {e}")))?
+        };
+
+        let default_voice = args
+            .default_voice
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(DEFAULT_VOICE);
+        let default_rate = args
+            .default_rate
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(DEFAULT_RATE);
+        let default_pitch = args
+            .default_pitch
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(DEFAULT_PITCH);
+
+        let markdown = compile_mcp_scenario_to_markdown(&project, default_voice);
+        if markdown.is_empty() {
+            return Err(ToolError::InvalidArgs(
+                "Scenario project has no non-empty items to synthesize.".into(),
+            ));
+        }
+
+        let output_dir = resolve_path(&args.output_dir)?;
+        tokio::fs::create_dir_all(&output_dir)
+            .await
+            .map_err(|e| ToolError::Execution(format!("Failed to create output dir: {e}")))?;
+
+        let base_name = sanitize_base_name(
+            args.base_name
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&project.id),
+        );
+        let parse_options = ParseOptions {
+            default_voice: default_voice.to_string(),
+            default_rate: default_rate.to_string(),
+            default_pitch: default_pitch.to_string(),
+        };
+
+        let result = {
+            let mut cache = self.block_cache.lock().await;
+            synthesize_markdown_document(
+                &self.client,
+                &project.title,
+                &markdown,
+                &parse_options,
+                &mut cache,
+            )
+            .await
+            .map_err(|e| ToolError::Execution(format!("Scenario synthesis failed: {e}")))?
+        };
+
+        let mp3_path = output_dir.join(format!("{base_name}.mp3"));
+        tokio::fs::write(&mp3_path, &result.audio_mp3)
+            .await
+            .map_err(|e| ToolError::Execution(format!("Failed to write MP3: {e}")))?;
+
+        let formats = args
+            .subtitle_formats
+            .unwrap_or_else(|| vec!["srt".into(), "cues".into()]);
+        let mut written_files = json!({
+            "audio": mp3_path.display().to_string(),
+        });
+        for fmt in &formats {
+            match fmt.trim().to_ascii_lowercase().as_str() {
+                "srt" => {
+                    let p = output_dir.join(format!("{base_name}.srt"));
+                    tokio::fs::write(&p, &result.summary.srt)
+                        .await
+                        .map_err(|e| ToolError::Execution(e.to_string()))?;
+                    written_files["srt"] = json!(p.display().to_string());
+                }
+                "vtt" => {
+                    let p = output_dir.join(format!("{base_name}.vtt"));
+                    tokio::fs::write(&p, &result.summary.vtt)
+                        .await
+                        .map_err(|e| ToolError::Execution(e.to_string()))?;
+                    written_files["vtt"] = json!(p.display().to_string());
+                }
+                "cues" | "cues.json" => {
+                    let p = output_dir.join(format!("{base_name}.cues.json"));
+                    tokio::fs::write(&p, &result.summary.cues_json)
+                        .await
+                        .map_err(|e| ToolError::Execution(e.to_string()))?;
+                    written_files["cuesJson"] = json!(p.display().to_string());
+                }
+                _ => {}
+            }
+        }
+
+        // Optional per-item split MP3 batch export using `tts_core::audio_post`
+        let mut split_files: Vec<String> = Vec::new();
+        if args.split_items {
+            let mut bounds: HashMap<&str, (f64, f64)> = HashMap::new();
+            for cue in &result.summary.cues {
+                bounds
+                    .entry(cue.block_id.as_str())
+                    .and_modify(|(s, e)| {
+                        *s = s.min(cue.start);
+                        *e = e.max(cue.end);
+                    })
+                    .or_insert((cue.start, cue.end));
+            }
+            let ranges: Vec<SplitAudioRange> = result
+                .summary
+                .blocks
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, blk)| {
+                    let (start_secs, end_secs) = bounds.get(blk.id.as_str()).copied()?;
+                    let item = project.items.get(idx);
+                    let role = item.and_then(|it| it.role_id.as_deref()).unwrap_or("turn");
+                    Some(SplitAudioRange {
+                        id: item.map(|it| it.id.clone()).unwrap_or_else(|| blk.id.clone()),
+                        file_name: format!(
+                            "{:02}-{}.mp3",
+                            idx + 1,
+                            sanitize_scenario_segment(role)
+                        ),
+                        start_secs,
+                        end_secs,
+                    })
+                })
+                .collect();
+
+            if !ranges.is_empty() {
+                let split_dir = output_dir.join(format!("{base_name}-splits"));
+                tokio::fs::create_dir_all(&split_dir)
+                    .await
+                    .map_err(|e| ToolError::Execution(e.to_string()))?;
+                let segments = split_mp3_by_ranges(&result.audio_mp3, &ranges);
+                for seg in segments {
+                    let p = split_dir.join(&seg.file_name);
+                    tokio::fs::write(&p, &seg.audio_mp3)
+                        .await
+                        .map_err(|e| ToolError::Execution(e.to_string()))?;
+                    split_files.push(p.display().to_string());
+                }
+                written_files["splitDir"] = json!(split_dir.display().to_string());
+            }
+        }
+
+        // Log to shared `mcp-history.json` so Desktop MCP History Drawer shows it immediately.
+        let mut history_files: Vec<String> = written_files
+            .as_object()
+            .map(|m| {
+                m.values()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        history_files.extend(split_files.iter().cloned());
+
+        let _ = append_history_entry(McpHistoryEntry {
+            id: new_entry_id(),
+            created_at_ms: now_epoch_ms(),
+            tool: "synthesize_scenario_project".to_string(),
+            title: project.title.clone(),
+            text_preview: build_text_preview(&markdown, 180),
+            voice: default_voice.to_string(),
+            rate: default_rate.to_string(),
+            pitch: default_pitch.to_string(),
+            duration_secs: result.summary.duration_secs,
+            bytes: result.audio_mp3.len() as u64,
+            audio_path: mp3_path.display().to_string(),
+            written_files: history_files,
+            cue_count: result.summary.cues.len(),
+            block_count: Some(result.summary.blocks.len()),
+        });
+
+        Ok(json!({
+            "kind": project.kind,
+            "id": project.id,
+            "title": project.title,
+            "durationSecs": (result.summary.duration_secs * 1000.0).round() / 1000.0,
+            "blocks": result.summary.blocks.len(),
+            "cues": result.summary.cues.len(),
+            "cacheHits": result.summary.cache_hits,
+            "synthesizedCount": result.summary.synthesized_count,
+            "files": written_files,
+            "splitFiles": split_files,
+        }))
+    }
+}
+
 pub fn tool_definitions() -> Vec<Value> {
     vec![
         json!({
@@ -843,6 +1407,87 @@ pub fn tool_definitions() -> Vec<Value> {
                 "openWorldHint": false
             }
         }),
+        json!({
+            "name": "list_scenario_projects",
+            "description": "List saved VoxFoundry Scenario Studio projects (e.g. 'podcast', 'wechat-dialogue') stored in the shared Documents/VoxFoundry/scenarios/ directory.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "description": "Optional scenario kind filter (e.g. 'podcast', 'wechat-dialogue')."
+                    }
+                }
+            },
+            "annotations": {
+                "readOnlyHint": true,
+                "idempotentHint": true,
+                "openWorldHint": false
+            }
+        }),
+        json!({
+            "name": "save_scenario_project",
+            "description": "Create or update a VoxFoundry Scenario Studio project (such as an AI Podcast or Multi-Skin Chat Dialogue) directly in Documents/VoxFoundry/scenarios/ so it appears immediately in VoxFoundry Desktop. Supports per-turn pauses, multi-speaker voice_cast, Azure emotion styles (`emotion`), and Fish Audio inline tags.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["kind", "title", "items"],
+                "properties": {
+                    "id": { "type": "string", "description": "Optional project ID (auto-generated if omitted)." },
+                    "kind": { "type": "string", "description": "Scenario kind: 'podcast' or 'wechat-dialogue'." },
+                    "title": { "type": "string", "description": "Project / episode title." },
+                    "export_profile": { "type": "string", "description": "Optional profile, e.g. 'podcast:lofi-warm:-14' or 'dialogue:wechat-dark'." },
+                    "voice_cast": {
+                        "type": "array",
+                        "description": "List of speakers ({ id, name, voice, rate, pitch, color }).",
+                        "items": { "type": "object" }
+                    },
+                    "items": {
+                        "type": "array",
+                        "description": "Ordered dialogue turns ({ id, roleId, text, pauseBeforeMs, emotion }).",
+                        "items": { "type": "object" }
+                    },
+                    "rules": {
+                        "type": "object",
+                        "description": "Optional audio rules ({ targetLufs: -16, silenceTrimMs: 150 })."
+                    }
+                }
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "openWorldHint": false
+            }
+        }),
+        json!({
+            "name": "synthesize_scenario_project",
+            "description": "Compile and synthesize a saved VoxFoundry scenario project (by `kind` + `id`) or inline `project` JSON into MP3 + SRT/VTT/cues.json, with optional per-turn MP3 splitting (`split_items: true`), per-turn emotion support, and automatic logging to VoxFoundry Desktop MCP History.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["output_dir"],
+                "properties": {
+                    "kind": { "type": "string", "description": "Saved scenario kind (e.g. 'podcast')." },
+                    "id": { "type": "string", "description": "Saved scenario project ID." },
+                    "project": { "type": "object", "description": "Optional inline ScenarioProject JSON instead of loading from disk." },
+                    "output_dir": { "type": "string", "description": "Output directory for MP3, subtitles, and optional split files." },
+                    "base_name": { "type": "string", "description": "Optional base filename." },
+                    "default_voice": { "type": "string" },
+                    "subtitle_formats": {
+                        "type": "array",
+                        "items": { "type": "string", "enum": ["srt", "vtt", "cues"] }
+                    },
+                    "split_items": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "When true, also splits the output into per-turn MP3 files inside `<base_name>-splits/`."
+                    }
+                }
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "openWorldHint": true
+            }
+        }),
     ]
 }
 
@@ -997,5 +1642,59 @@ mod tests {
         assert!(out_dir.join("cached_ep.cues.json").is_file());
 
         let _ = std::fs::remove_dir_all(&out_dir);
+    }
+
+    #[tokio::test]
+    async fn scenario_mcp_tools_save_list_and_compile_with_emotions() {
+        let state = ToolState::new();
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "voxfoundry-mcp-scenario-{}",
+            now_epoch_ms()
+        ));
+
+        let saved = state
+            .call_tool(
+                "save_scenario_project",
+                json!({
+                    "id": "ep-mcp-test",
+                    "kind": "podcast",
+                    "title": "MCP Automated Podcast",
+                    "scenarios_dir": tmp_dir.display().to_string(),
+                    "voice_cast": [
+                        { "id": "host", "name": "Host", "voice": "azure:zh-CN-XiaoxiaoNeural" },
+                        { "id": "guest", "name": "Guest", "voice": "zh-CN-YunxiNeural" }
+                    ],
+                    "items": [
+                        { "roleId": "host", "text": "欢迎收听！", "pauseBeforeMs": 0, "emotion": "cheerful" },
+                        { "roleId": "guest", "text": "谢谢邀请！", "pauseBeforeMs": 350 }
+                    ]
+                }),
+            )
+            .await
+            .expect("save_scenario_project should succeed");
+        assert_eq!(saved["saved"], true);
+        assert_eq!(saved["kind"], "podcast");
+
+        let listed = state
+            .call_tool(
+                "list_scenario_projects",
+                json!({
+                    "kind": "podcast",
+                    "scenarios_dir": tmp_dir.display().to_string()
+                }),
+            )
+            .await
+            .expect("list_scenario_projects should succeed");
+        assert_eq!(listed["count"], 1);
+        assert_eq!(listed["projects"][0]["id"], "ep-mcp-test");
+
+        let raw = std::fs::read_to_string(tmp_dir.join("podcast").join("ep-mcp-test.json")).unwrap();
+        let proj: McpScenarioProject = serde_json::from_str(&raw).unwrap();
+        let md = compile_mcp_scenario_to_markdown(&proj, DEFAULT_VOICE);
+        assert!(md.contains("<!-- voice: azure:zh-CN-XiaoxiaoNeural@cheerful -->"));
+        assert!(md.contains("<!-- pause: 350ms -->"));
+        assert!(md.contains("<!-- voice: zh-CN-YunxiNeural -->"));
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

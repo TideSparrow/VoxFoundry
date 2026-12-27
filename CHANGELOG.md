@@ -3,6 +3,30 @@
 All notable changes to **VoxFoundry** (formerly *Text to Voice Studio*) are documented here.
 The GitHub Release workflow automatically reads the matching `## vX.Y.Z` section from this file when publishing a release.
 
+## v1.2.0
+
+### What's Changed
+- **Scenario 2 · AI Podcast Multitrack Studio (`PodcastMultitrackStudio` + `PodcastTimeline`)**:
+  - Launched VoxFoundry's second Purpose-Built Scenario Studio with **dynamic multi-speaker tracks** (`A1`, `A2`, `A3`… automatically created per speaker in `voiceCast`), full cast management (add/rename/delete speakers with safe turn reassignment, Edge / Local Voice Cloning / BYOK Cloud voices, 5-step speech rate pills), and lossless **Chat View** handoff sharing `DialogueTurn[]` with Scenario 1.
+  - Built a dedicated OpenFilm/NLE-inspired **High-DPI Canvas Multitrack Timeline** featuring a full Transport Bar (`SkipBack`, `±5s`, Play/Pause with parallel synthesis progress, `MM:SS.ff` timecode, live `OUT` peak VU meter, `100%–400%` zoom), pointer-capture scrubbing with hover timecode tooltip, real mirrored DAW waveforms inside labeled clips, **horizontal clip dragging** (intro delay on Turn #1, natural pauses or **negative crosstalk/overlap** up to `-2500ms`, and drag-to-reorder), and live hot-swap track muting during playback.
+  - Added **-16 LUFS Loudness Mastering** (`-1.0 dBTP` soft-knee limiter), **Auto-Ducking BGM** (3 built-in warm filtered procedural presets + drag-and-drop custom local audio files + continuous visual ducking automation envelope), and a dedicated **Track 4 SFX Lane** with 7 built-in studio sound effects (`Intro Chime`, `Whoosh`, `Key Point Ding`, `Pop`, `Applause`, `Typing`, `Riser`), 1-click quick insert chips, and direct drag-and-drop custom audio file support.
+  - Added **Smart Paste & Auto-Split Script** (`主播：… / 嘉宾：…` speaker auto-detection or long-article multi-speaker chunking), batch pause/overlap controls, per-card split/reorder actions, **per-turn Emotion Controls** (Azure Speech SSML styles `@cheerful`/`@gentle`/etc. and Fish Audio inline emotion tags `[sigh]`/`[excited]`/`[温柔缓慢]`), **In-App Shownotes Live Preview**, and one-click export of mastered **Podcast MP3 (-16 LUFS)**, **Standalone Offline Shownotes HTML**, and **Per-Turn Split MP3 Batch**.
+- **Scenario Audio Post-Processing Pipeline (`tts-core::audio_post`) & MCP Automation (`edge-tts-mcp`)**:
+  - Added pure-Rust `tts-core::audio_post` primitives: MPEG Layer III frame scanner/slicer, edge silence trimming, controllable silence insertion, per-item/page/ID MP3 batch splitter (`export_split_mp3_batch`), gated LUFS loudness normalization (`normalize_pcm_lufs`), envelope-following BGM ducking mixer (`mix_pcm_with_ducking`), and 16-bit PCM WAV encoder.
+  - Added 3 Scenario & Podcast automation tools to `edge-tts-mcp` (`list_scenario_projects`, `save_scenario_project`, `synthesize_scenario_project`) sharing `Documents/VoxFoundry/scenarios/` with Desktop and supporting per-turn emotions, crosstalk pauses, per-item MP3 splitting, and automatic MCP History Drawer logging.
+  - Guarded global main-editor keyboard shortcuts (`Space`, `←`/`→`) whenever a Scenario Studio modal or non-docs tab is active.
+
+### 更新说明
+- **场景 2 · AI 播客多轨工作台（`PodcastMultitrackStudio` + `PodcastTimeline`）正式上线**：
+  - 上线第二款专属场景工作台，支持 **动态多人多轨**（按角色卡司自动生成 `A1` / `A2` / `A3`… 独立音轨，支持自由增删角色并自动安全归属台词，全引擎音色兼容），并与场景 1 共享 `DialogueTurn[]` 数据，支持一键无损切换至「聊天视图」。
+  - 全新打造类 OpenFilm / NLE 专业 **高分 `<canvas>` 多轨时间轴**：配备独立走带控制栏（回起点 / ±5s / 并行合成进度播放 / `MM:SS.ff` 时间码 / 实时 `OUT` 电平表 / 100%–400% 缩放）、指针捕获丝滑拖拽擦洗与悬浮时间码、真实镜像波形片段、**时间轴直接拖拽音频片段**（支持第 1 段片头留白、换人自然停顿、**负值插话重叠** `-2500ms` 以及跨片段拖拽重排），以及播放中实时热切换分轨静音。
+  - 内置 **-16 LUFS 播客响度标准**（`-1.0 dBTP` 软限幅）、**BGM 自动压低（Ducking）**（3 款温暖低通滤波内置铺底 + 支持直接拖入本地音频文件替换 + 连续压低包络曲线可视化），以及独立的 **音效轨（SFX）**（内置开场提示音 / 转场扫风 / 划重点叮 / 气泡弹窗 / 轻快掌声 / 键盘敲击 / 悬念转折 7 款音效，支持轨道内一键快捷插入与直接拖入本地音效文件）。
+  - 新增 **粘贴长文 / 剧本智能拆稿**（自动识别 `主播：… / 嘉宾：…` 角色前缀或把大段文章智能拆分为多人轮读）、统一停顿/插话批量设置、单卡拆分与快捷排序、**逐句情绪控制**（Azure Speech 情绪风格下拉与 Fish Audio 行内情绪标签快捷插入）、**应用内 Shownotes 独立网页实时预览**，以及一键导出 **播客 MP3 (-16 LUFS)**、**离线 Shownotes 网页包** 与 **按段拆分 MP3**。
+- **场景级音频后处理底座（`tts-core::audio_post`）与 MCP 场景自动化**：
+  - 在纯 Rust `tts-core` 中新增 `audio_post` 模块，补齐 MP3 帧级扫描切片、首尾气口静音紧缩、可控静音拼接、按段批量拆分 MP3（`export_split_mp3_batch`）、`-16 LUFS` 响度归一化与语音包络 BGM Ducking 混音能力。
+  - 为 `edge-tts-mcp` 新增 3 个场景自动化工具（`list_scenario_projects`、`save_scenario_project`、`synthesize_scenario_project`），与桌面端共享 `Documents/VoxFoundry/scenarios/` 目录，AI Agent 可直接生成多人播客/对话工程、指定逐句情绪与插话停顿、按段拆分 MP3 并自动记入桌面端「MCP 历史抽屉」。
+  - 修复在场景中心或专属工作台内按空格 / 方向键穿透触发首屏文档播放的问题。
+
 ## v1.1.2
 
 ### What's Changed

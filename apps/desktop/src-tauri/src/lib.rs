@@ -417,6 +417,45 @@ async fn export_dialogue_mp4(
 }
 
 #[tauri::command]
+async fn export_split_mp3_batch(
+    app: tauri::AppHandle,
+    input: scenarios::ExportSplitMp3BatchInput,
+) -> Result<scenarios::ExportSplitMp3BatchResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let base_dir = input
+            .output_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| app.path().download_dir().ok())
+            .or_else(|| app.path().app_data_dir().ok())
+            .ok_or_else(|| "Could not determine export folder.".to_string())?;
+        let safe_folder = scenarios::sanitize_segment(&input.folder_name);
+        let target_dir = base_dir.join(safe_folder);
+        scenarios::export_split_mp3_batch_to_dir(&target_dir, &input.audio_base64, &input.ranges)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn export_podcast_master_audio(
+    input: scenarios::ExportPodcastMasterInput,
+) -> Result<scenarios::ExportPodcastMasterResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(input.target_path.trim());
+        scenarios::export_podcast_master_to_path(
+            &path,
+            &input.wav_base64,
+            input.bitrate_kbps.unwrap_or(192),
+        )
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
 async fn preview_voice(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -2202,7 +2241,9 @@ pub fn run() {
             save_scenario_project,
             delete_scenario_project,
             compile_scenario_project,
-            export_dialogue_mp4
+            export_dialogue_mp4,
+            export_split_mp3_batch,
+            export_podcast_master_audio
         ])
         .build(tauri::generate_context!())
         .expect("error while building VoxFoundry")

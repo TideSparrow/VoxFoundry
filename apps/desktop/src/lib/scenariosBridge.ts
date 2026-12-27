@@ -108,9 +108,15 @@ export function compileScenarioToMarkdownLocal(
     const trimmed = item.text.trim();
     if (!trimmed) continue;
     const role = item.roleId ? castMap.get(item.roleId) : undefined;
-    const itemVoice = (item.voice && item.voice.trim()) || role?.voice || defaultVoice;
+    let itemVoice = ((item.voice && item.voice.trim()) || role?.voice || defaultVoice).trim();
+    const emotion =
+      typeof item.metadata?.emotion === "string" ? item.metadata.emotion.trim() : "";
+    if (emotion && itemVoice.startsWith("azure:")) {
+      const base = itemVoice.split("@")[0];
+      itemVoice = `${base}@${emotion}`;
+    }
 
-    lines.push(`<!-- voice: ${itemVoice.trim()} -->`);
+    lines.push(`<!-- voice: ${itemVoice} -->`);
     if (item.pauseBeforeMs > 0) {
       lines.push(`<!-- pause: ${item.pauseBeforeMs}ms -->`);
     }
@@ -263,6 +269,63 @@ export async function exportDialogueMp4Bridge(params: {
       frames: params.frames,
       audioBase64: params.audioBase64,
       defaultExportDir: params.defaultExportDir ?? null,
+    },
+  });
+}
+
+export interface SplitAudioRange {
+  id: string;
+  fileName: string;
+  startSecs: number;
+  endSecs: number;
+}
+
+export interface ExportSplitMp3BatchResult {
+  folderPath: string;
+  files: string[];
+  manifestPath: string;
+}
+
+export async function exportSplitMp3BatchBridge(params: {
+  folderName: string;
+  audioBase64: string;
+  ranges: SplitAudioRange[];
+  outputDir?: string;
+}): Promise<ExportSplitMp3BatchResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("Batch MP3 split export requires the VoxFoundry desktop app.");
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<ExportSplitMp3BatchResult>("export_split_mp3_batch", {
+    input: {
+      folderName: params.folderName,
+      audioBase64: params.audioBase64,
+      ranges: params.ranges,
+      outputDir: params.outputDir ?? null,
+    },
+  });
+}
+
+export interface ExportPodcastMasterResult {
+  path: string;
+  format: "mp3" | "wav" | string;
+  transcodedMp3: boolean;
+}
+
+export async function exportPodcastMasterAudioBridge(params: {
+  targetPath: string;
+  wavBase64: string;
+  bitrateKbps?: number;
+}): Promise<ExportPodcastMasterResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("Master audio transcode requires the VoxFoundry desktop app.");
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<ExportPodcastMasterResult>("export_podcast_master_audio", {
+    input: {
+      targetPath: params.targetPath,
+      wavBase64: params.wavBase64,
+      bitrateKbps: params.bitrateKbps ?? 192,
     },
   });
 }

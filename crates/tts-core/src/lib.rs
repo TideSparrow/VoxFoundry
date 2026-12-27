@@ -1,4 +1,5 @@
 pub mod aligner;
+pub mod audio_post;
 pub mod cloud;
 pub mod drm;
 pub mod edge;

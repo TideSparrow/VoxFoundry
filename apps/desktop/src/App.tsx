@@ -93,7 +93,15 @@ import type {
 import { BatchQueuePanel } from "./components/BatchQueuePanel";
 import { ScenarioCenterPanel } from "./components/ScenarioCenterPanel";
 import { WeChatDialogueStudio } from "./components/WeChatDialogueStudio";
-import type { ScenarioDefinition } from "./lib/scenarioCatalog";
+import { PodcastMultitrackStudio } from "./components/PodcastMultitrackStudio";
+import {
+  getScenarioDefinition,
+  type ScenarioDefinition,
+} from "./lib/scenarioCatalog";
+import {
+  saveScenarioProject,
+  type ScenarioProject,
+} from "./lib/scenariosBridge";
 import { McpHistoryDrawer } from "./components/McpHistoryDrawer";
 import { HelpModal } from "./components/HelpModal";
 import { ThemePickerDropdown } from "./components/ThemePicker";
@@ -1514,7 +1522,12 @@ export default function App() {
     isSynthesizing,
     activeTab,
     modalsOpen: Boolean(
-      settingsOpen || helpOpen || mcpHistoryOpen || blockVoicePopover
+      settingsOpen ||
+        helpOpen ||
+        mcpHistoryOpen ||
+        blockVoicePopover ||
+        activeScenarioRoute ||
+        activeTab !== "docs"
     ),
   };
 
@@ -6320,6 +6333,47 @@ export default function App() {
                 defaultExportDir={defaultExportDir || undefined}
                 initialProjectId={activeScenarioRoute.projectId}
                 onBack={closeScenarioModalSmoothly}
+                onSaveAsDocument={handleSaveScenarioAsDocument}
+              />
+            )}
+            {activeScenarioRoute.def.kind === "podcast" && (
+              <PodcastMultitrackStudio
+                locale={locale}
+                t={t}
+                isDark={isDark}
+                inTauri={inTauri}
+                allVoices={allVoices}
+                myVoices={myVoiceInfos}
+                favoriteVoices={favoriteVoices}
+                favoriteVoiceIds={favoriteVoiceSet}
+                recentVoices={recentVoices}
+                recommendedVoices={recommendedVoices}
+                otherVoices={otherVoices}
+                voiceAliases={voiceAliases}
+                loadingPreviewVoice={loadingPreviewVoice}
+                playingPreviewVoice={playingPreviewVoice}
+                onPreviewVoice={(v) => void handlePreviewVoice(v)}
+                onToggleFavoriteVoice={toggleFavoriteVoice}
+                onOpenRecordMyVoice={
+                  inTauri ? () => setRecordMyVoiceOpen(true) : undefined
+                }
+                defaultVoice={selectedVoice}
+                defaultRate={rate}
+                defaultPitch={pitch}
+                defaultExportDir={defaultExportDir || undefined}
+                initialProjectId={activeScenarioRoute.projectId}
+                onBack={closeScenarioModalSmoothly}
+                onSwitchToChatView={async (proj: ScenarioProject) => {
+                  const chatDef = getScenarioDefinition("wechat-dialogue");
+                  if (!chatDef) return;
+                  const saved = await saveScenarioProject({
+                    ...proj,
+                    id: `chat-from-${proj.id}`,
+                    kind: "wechat-dialogue",
+                    exportProfile: "dialogue:wechat-dark",
+                  });
+                  setActiveScenarioRoute({ def: chatDef, projectId: saved.id });
+                }}
                 onSaveAsDocument={handleSaveScenarioAsDocument}
               />
             )}

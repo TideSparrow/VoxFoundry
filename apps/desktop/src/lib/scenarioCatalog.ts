@@ -45,6 +45,31 @@ export const SCENARIO_CATALOG: ScenarioDefinition[] = [
       fr: "6 thèmes (WeChat / iMessage / QQ / Slack / Discord) · Écoute instantanée",
     },
   },
+  {
+    kind: "podcast",
+    category: "creation",
+    tier: 1,
+    exportProfile: "podcast:lofi-warm:-14",
+    accent: "#14b8a6",
+    targetVersion: "v1.3.0",
+    ready: true,
+    titles: {
+      en: "AI Podcast Multitrack Studio",
+      "zh-CN": "AI 播客多轨工作台",
+      ja: "AI ポッドキャスト・マルチトラック",
+      ko: "AI 팟캐스트 멀티트랙 스튜디오",
+      es: "Estudio Podcast IA Multipista",
+      fr: "Studio Podcast IA Multipiste",
+    },
+    subtitles: {
+      en: "Multi-speaker waveform mixer · -16 LUFS mastering · Auto BGM ducking & SFX",
+      "zh-CN": "多人多轨波形混音 · -16 LUFS 响度标准 · BGM 自动压低、音效轨与 Shownotes",
+      ja: "複数話者マルチトラック · -16 LUFS 正規化 · BGM ダッキング＆効果音",
+      ko: "다인 멀티트랙 파형 믹서 · -16 LUFS 표준화 · BGM 덕킹 & 효과음",
+      es: "Mezclador multipista · -16 LUFS · Ducking automático de BGM y SFX",
+      fr: "Mixeur multipiste · -16 LUFS · Ducking BGM automatique et SFX",
+    },
+  },
 ];
 
 export function getReadyScenarios(): ScenarioDefinition[] {

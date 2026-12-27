@@ -271,7 +271,9 @@ export const ScenarioCenterPanel: React.FC<ScenarioCenterPanelProps> = ({
                         background:
                           def.kind === "wechat-dialogue"
                             ? "radial-gradient(circle at 80% 20%, rgba(42,174,103,0.18), transparent 55%), linear-gradient(160deg, #121417 0%, #181b20 100%)"
-                            : "var(--bg-ctrl)",
+                            : def.kind === "podcast"
+                              ? "radial-gradient(circle at 85% 25%, rgba(20,184,166,0.2), transparent 55%), linear-gradient(160deg, #101419 0%, #161b22 100%)"
+                              : "var(--bg-ctrl)",
                         borderColor: "var(--border-subtle)",
                       }}
                     >
@@ -322,6 +324,23 @@ export const ScenarioCenterPanel: React.FC<ScenarioCenterPanelProps> = ({
                             </div>
                           </div>
                         </>
+                      ) : def.kind === "podcast" ? (
+                        <div className="absolute inset-0">
+                          <img
+                            src="/scenarios/podcast-preview.jpg"
+                            alt={def.titles[locale]}
+                            className="h-full w-full object-cover object-center transition duration-300 group-hover:scale-[1.03]"
+                          />
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-black/25" />
+                          <div className="absolute left-3 right-3 top-3 flex items-center justify-between">
+                            <span className="rounded-full border border-teal-400/35 bg-zinc-950/75 px-2.5 py-0.5 font-mono text-[10px] font-medium text-teal-300 backdrop-blur-sm">
+                              -16 LUFS
+                            </span>
+                            <span className="rounded-full border border-white/15 bg-zinc-950/75 px-2.5 py-0.5 text-[10px] font-medium text-zinc-200 backdrop-blur-sm">
+                              {locale === "zh-CN" ? "多轨混音 · 自动压低" : "Multitrack · Auto Duck"}
+                            </span>
+                          </div>
+                        </div>
                       ) : (
                         <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">
                           <Sparkles className="h-6 w-6 opacity-50" />

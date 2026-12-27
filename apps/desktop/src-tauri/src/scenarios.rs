@@ -31,7 +31,7 @@ pub struct ScenarioItem {
     pub label: Option<String>,
     pub text: String,
     #[serde(default)]
-    pub pause_before_ms: u32,
+    pub pause_before_ms: i32,
     #[serde(default)]
     pub voice: Option<String>,
     #[serde(default)]
@@ -255,6 +255,25 @@ pub fn list_projects_in_dir(
     Ok(summaries)
 }
 
+fn apply_azure_emotion(voice: &str, metadata: &serde_json::Value) -> String {
+    let trimmed = voice.trim();
+    if !trimmed.starts_with("azure:") {
+        return trimmed.to_string();
+    }
+    let emotion = metadata
+        .get("emotion")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match emotion {
+        Some(style) => {
+            let base = trimmed.split_once('@').map(|(b, _)| b).unwrap_or(trimmed);
+            format!("{base}@{style}")
+        }
+        None => trimmed.to_string(),
+    }
+}
+
 /// Losslessly compiles any `ScenarioProject` into standard Markdown with inline
 /// `<!-- voice: ... -->` and `<!-- pause: ...ms -->` directives so it can be synthesized
 /// via `tts-core` or saved as a standard Markdown document on demand.
@@ -279,15 +298,16 @@ pub fn compile_project_to_markdown(
         }
 
         let role = item.role_id.as_deref().and_then(|id| cast_map.get(id).copied());
-        let item_voice = item
+        let raw_voice = item
             .voice
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .or_else(|| role.map(|r| r.voice.as_str()))
             .unwrap_or(default_voice);
+        let item_voice = apply_azure_emotion(raw_voice, &item.metadata);
 
         // Always emit per-block voice directive because `parse_markdown_blocks` consumes `pending_voice` per block.
-        out.push_str(&format!("<!-- voice: {} -->\n", item_voice.trim()));
+        out.push_str(&format!("<!-- voice: {} -->\n", item_voice));
         if item.pause_before_ms > 0 {
             out.push_str(&format!("<!-- pause: {}ms -->\n", item.pause_before_ms));
         }
@@ -322,14 +342,13 @@ pub fn compile_project(
             continue;
         }
         let role = item.role_id.as_deref().and_then(|id| cast_map.get(id).copied());
-        let voice = item
+        let raw_voice = item
             .voice
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .or_else(|| role.map(|r| r.voice.as_str()))
-            .unwrap_or(default_voice)
-            .trim()
-            .to_string();
+            .unwrap_or(default_voice);
+        let voice = apply_azure_emotion(raw_voice, &item.metadata);
         let rate = item
             .rate
             .as_deref()
@@ -361,7 +380,11 @@ pub fn compile_project(
             blk.id = format!("blk-{:03}", idx + 1);
             blk.index = idx;
             blk.kind = BlockKind::Paragraph;
-            blk.pause_before_ms = if sub_idx == 0 { item.pause_before_ms } else { 0 };
+            blk.pause_before_ms = if sub_idx == 0 {
+                item.pause_before_ms.max(0) as u32
+            } else {
+                0
+            };
             blk.content_hash = compute_block_hash(&blk.plain_text, &blk.voice, &blk.rate, &blk.pitch);
             blocks.push(blk);
         }
@@ -517,6 +540,184 @@ pub fn export_dialogue_mp4_to_path(
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
     result
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportSplitMp3BatchInput {
+    pub folder_name: String,
+    pub audio_base64: String,
+    pub ranges: Vec<tts_core::audio_post::SplitAudioRange>,
+    #[serde(default)]
+    pub output_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportSplitMp3BatchResult {
+    pub folder_path: String,
+    pub files: Vec<String>,
+    pub manifest_path: String,
+}
+
+/// Splits a combined MP3 into per-item / per-page / per-ID MP3 files plus `manifest.json`.
+pub fn export_split_mp3_batch_to_dir(
+    target_dir: &Path,
+    audio_base64: &str,
+    ranges: &[tts_core::audio_post::SplitAudioRange],
+) -> Result<ExportSplitMp3BatchResult, String> {
+    if ranges.is_empty() {
+        return Err("No split ranges provided.".to_string());
+    }
+    let clean_audio = audio_base64
+        .split_once(',')
+        .map(|(_, b)| b)
+        .unwrap_or(audio_base64);
+    let mp3_bytes = BASE64
+        .decode(clean_audio.trim())
+        .map_err(|e| format!("Invalid MP3 base64: {e}"))?;
+
+    std::fs::create_dir_all(target_dir)
+        .map_err(|e| format!("Failed to create split export folder: {e}"))?;
+
+    let segments = tts_core::audio_post::split_mp3_by_ranges(&mp3_bytes, ranges);
+    let mut written_files = Vec::with_capacity(segments.len());
+    let mut manifest_entries = Vec::with_capacity(segments.len());
+
+    for (idx, seg) in segments.iter().enumerate() {
+        let base_name = sanitize_segment(
+            seg.file_name
+                .strip_suffix(".mp3")
+                .unwrap_or(&seg.file_name),
+        );
+        let file_name = if base_name.is_empty() {
+            format!("item-{:02}.mp3", idx + 1)
+        } else {
+            format!("{base_name}.mp3")
+        };
+        let file_path = target_dir.join(&file_name);
+        std::fs::write(&file_path, &seg.audio_mp3)
+            .map_err(|e| format!("Failed to write split MP3 {file_name}: {e}"))?;
+        written_files.push(file_path.display().to_string());
+        manifest_entries.push(serde_json::json!({
+            "id": seg.id,
+            "file": file_name,
+            "startSecs": (seg.start_secs * 1000.0).round() / 1000.0,
+            "endSecs": (seg.end_secs * 1000.0).round() / 1000.0,
+            "durationSecs": (seg.duration_secs * 1000.0).round() / 1000.0,
+            "bytes": seg.audio_mp3.len(),
+        }));
+    }
+
+    let manifest_path = target_dir.join("manifest.json");
+    let manifest_json = serde_json::to_vec_pretty(&serde_json::json!({
+        "generator": "VoxFoundry",
+        "count": manifest_entries.len(),
+        "items": manifest_entries,
+    }))
+    .map_err(|e| format!("Failed to serialize manifest: {e}"))?;
+    std::fs::write(&manifest_path, manifest_json)
+        .map_err(|e| format!("Failed to write manifest.json: {e}"))?;
+
+    Ok(ExportSplitMp3BatchResult {
+        folder_path: target_dir.display().to_string(),
+        files: written_files,
+        manifest_path: manifest_path.display().to_string(),
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportPodcastMasterInput {
+    pub target_path: String,
+    pub wav_base64: String,
+    #[serde(default)]
+    pub bitrate_kbps: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportPodcastMasterResult {
+    pub path: String,
+    pub format: String,
+    pub transcoded_mp3: bool,
+}
+
+/// Saves a mastered podcast WAV (already normalized to -16 LUFS & ducked with BGM) as 192kbps MP3
+/// via local `ffmpeg` when available, or gracefully saves lossless `.wav` if `ffmpeg` is not installed.
+pub fn export_podcast_master_to_path(
+    target_path: &Path,
+    wav_base64: &str,
+    bitrate_kbps: u32,
+) -> Result<ExportPodcastMasterResult, String> {
+    let clean_wav = wav_base64
+        .split_once(',')
+        .map(|(_, b)| b)
+        .unwrap_or(wav_base64);
+    let wav_bytes = BASE64
+        .decode(clean_wav.trim())
+        .map_err(|e| format!("Invalid WAV base64: {e}"))?;
+
+    if let Some(parent) = target_path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create export folder: {e}"))?;
+    }
+
+    let wants_mp3 = target_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("mp3"))
+        .unwrap_or(true);
+
+    if wants_mp3 {
+        if let Some(ffmpeg) = find_ffmpeg_bin() {
+            let tmp_wav = std::env::temp_dir().join(format!(
+                "voxfoundry-podcast-{}.wav",
+                uuid::Uuid::new_v4().simple()
+            ));
+            std::fs::write(&tmp_wav, &wav_bytes)
+                .map_err(|e| format!("Failed to write temp WAV: {e}"))?;
+
+            let br = format!("{}k", bitrate_kbps.clamp(96, 320));
+            let out = std::process::Command::new(&ffmpeg)
+                .args([
+                    "-y",
+                    "-i",
+                    tmp_wav.to_str().unwrap_or("master.wav"),
+                    "-c:a",
+                    "libmp3lame",
+                    "-b:a",
+                    &br,
+                    target_path.to_str().unwrap_or("podcast.mp3"),
+                ])
+                .output();
+            let _ = std::fs::remove_file(&tmp_wav);
+
+            if let Ok(output) = out {
+                if output.status.success() {
+                    return Ok(ExportPodcastMasterResult {
+                        path: target_path.display().to_string(),
+                        format: "mp3".to_string(),
+                        transcoded_mp3: true,
+                    });
+                }
+            }
+        }
+    }
+
+    // Fallback: write lossless WAV cleanly.
+    let wav_path = if wants_mp3 {
+        target_path.with_extension("wav")
+    } else {
+        target_path.to_path_buf()
+    };
+    std::fs::write(&wav_path, &wav_bytes)
+        .map_err(|e| format!("Failed to write WAV file: {e}"))?;
+    Ok(ExportPodcastMasterResult {
+        path: wav_path.display().to_string(),
+        format: "wav".to_string(),
+        transcoded_mp3: false,
+    })
 }
 
 #[cfg(test)]

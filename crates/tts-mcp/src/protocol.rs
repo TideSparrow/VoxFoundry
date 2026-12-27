@@ -268,7 +268,10 @@ mod tests {
                 "list_voices",
                 "synthesize_speech",
                 "synthesize_markdown",
-                "parse_markdown_script"
+                "parse_markdown_script",
+                "list_scenario_projects",
+                "save_scenario_project",
+                "synthesize_scenario_project"
             ]
         );
     }
