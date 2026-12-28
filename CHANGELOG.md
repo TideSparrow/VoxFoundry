@@ -3,6 +3,26 @@
 All notable changes to **VoxFoundry** (formerly *Text to Voice Studio*) are documented here.
 The GitHub Release workflow automatically reads the matching `## vX.Y.Z` section from this file when publishing a release.
 
+## v1.4.1
+
+### What's Changed
+- **Video Dubbing Studio Audio Playback Fix & OpenFilm NLE Timeline**:
+  - Replaced `<video onTimeUpdate>` narrow-window audio triggering with a persistent Web Audio API (`AudioContext` + `GainNode`) 60fps scheduler, fixing silent playback on macOS WKWebView, enabling mid-clip resume/seek playback, auto-detecting WAV/MP3/OGG audio MIME types, and clearly distinguishing unsynthesized cues from rendered clips.
+  - Added full OpenFilm-style interactive NLE timeline controls to **Video Dubbing Studio**: drag-to-move clips, left/right edge trim handles, Razor cut tool (`C`), split at playhead (`S` / `⌘B`) with offset-preserving audio playback & aligned WAV export, magnetic snapping (`N`), duplicate (`⌘D`), delete (`Delete`), 50-step Undo/Redo (`⌘Z` / `⇧⌘Z`), `⌘+Scroll` zoom, and `?` shortcuts overlay.
+- **Short Video Voiceover Timeline NLE Upgrade**:
+  - Upgraded **Short Video Studio** (`ShortVideoTimeline`) with drag-to-reorder beats with live drop indicator, left-edge pause-trim handles (`0–3000ms`), Razor cut (`C`) & split at playhead (`S` / `⌘B`), draggable playhead cap, duplicate/delete, Undo/Redo, and full OpenFilm keyboard shortcuts (`Space`, `J/K/L`, `←/→`, `[/]`, `V/C/S/M/?`).
+- **Scenario Center Polish**:
+  - Added real workspace preview artwork for **Video Dubbing Studio** in Scenario Center.
+
+### 更新说明
+- **视频翻译配音工作台播放无声修复与 OpenFilm NLE 时间轴升级**：
+  - 将配音播放引擎重构为 Web Audio API 60fps 精准同步调度器，修复 macOS WKWebView 自动播放拦截、片段中间起播/续播无声以及本地 WAV 音频 MIME 识别问题，并清晰区分未合成与已合成片段状态。
+  - 为视频翻译配音时间轴新增完整 NLE 剪辑操作：拖拽移动片段、左右边缘修剪把手、剃刀工具 (`C`)、播放头分割 (`S`/`⌘B`，分割后无缝分段播放与对齐 WAV 导出)、磁性吸附 (`N`)、复制 (`⌘D`)、删除、50 步撤销重做 (`⌘Z`/`⇧⌘Z`)、`⌘+滚轮` 缩放与 `?` 快捷键速查表。
+- **短视频口播工作台时间轴交互升级**：
+  - 支持直接拖拽分镜片段调整顺序（带橙色插入指示线）、拖拽左边缘把手在 `0–3000ms` 自由调节段前气口停顿、剃刀剪切 (`C`) 与播放头分割 (`S`/`⌘B`)、白色播放头直接拖拽、复制/删除、撤销重做以及全套 OpenFilm 快捷键。
+- **场景中心完善**：
+  - 补齐「视频翻译配音工作台」卡片的实景预览封面图。
+
 ## v1.4.0
 
 ### What's Changed
