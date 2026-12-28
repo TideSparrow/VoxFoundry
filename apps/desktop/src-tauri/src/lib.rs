@@ -524,6 +524,38 @@ async fn export_podcast_master_audio(
 }
 
 #[tauri::command]
+async fn assemble_short_video_audio(
+    input: scenarios::AssembleShortVideoInput,
+) -> Result<scenarios::AssembleShortVideoResult, String> {
+    tauri::async_runtime::spawn_blocking(move || scenarios::assemble_short_video_mp3(&input))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn export_short_video_bundle(
+    app: tauri::AppHandle,
+    input: scenarios::ExportShortVideoBundleInput,
+) -> Result<scenarios::ExportShortVideoBundleResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let base_dir = input
+            .output_dir
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| app.path().download_dir().ok())
+            .or_else(|| app.path().desktop_dir().ok())
+            .or_else(|| app.path().app_data_dir().ok())
+            .ok_or_else(|| "Could not determine export folder.".to_string())?;
+        let safe_folder = scenarios::sanitize_segment(&input.folder_name);
+        let target_dir = base_dir.join(safe_folder);
+        scenarios::export_short_video_bundle_to_dir(&target_dir, &input)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
 async fn preview_voice(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -2313,7 +2345,9 @@ pub fn run() {
             compile_scenario_project,
             export_dialogue_mp4,
             export_split_mp3_batch,
-            export_podcast_master_audio
+            export_podcast_master_audio,
+            assemble_short_video_audio,
+            export_short_video_bundle
         ])
         .build(tauri::generate_context!())
         .expect("error while building VoxFoundry")

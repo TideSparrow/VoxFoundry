@@ -3,6 +3,26 @@
 All notable changes to **VoxFoundry** (formerly *Text to Voice Studio*) are documented here.
 The GitHub Release workflow automatically reads the matching `## vX.Y.Z` section from this file when publishing a release.
 
+## v1.4.0
+
+### What's Changed
+- **Scenario 3 · Short Video Voiceover & Captions Studio (`ShortVideoStudio` + `ShortVideoTimeline`)**:
+  - Launched VoxFoundry's dedicated short-video voiceover studio inside Scenario Center (completely isolated from **My Documents**), featuring a live **Word Count ↔ Duration Retention Meter** (`15s / 30s / 40s / 60s / 90s` golden pacing targets), **Teleprompter Beats** (`3s Hook` / `Core Value` / `CTA Ending`), **Smart Script Split**, and **Incremental Local Re-Synthesis** (edit one beat and re-render only that beat while unchanged beats hit SHA-256 cache).
+  - Built an **OpenFilm-Style High-DPI `<canvas>` Dual-Track Timeline** (`A1 Voiceover` with mirrored DAW waveforms, visual **Trimmed Silence** zones, horizontal drag-to-adjust inter-beat pauses, live `OUT` peak VU meter, and `100%–400%` zoom + `T1 Smart Captions` synced to CapCut/Jianying line-wrapped cues).
+  - Added a **9:16 Smartphone Safe-Zone Live Preview** with **7 OpenFilm & CapCut Subtitle Presets** (`CapCut Viral Pop`, `Minimal White`, `Bilingual Cinema`, `OpenFilm Kinetic` live word-highlight, `Neon Cyber`, `Broadcast Pill`, `Editorial Serif`), safe-zone grid toggle, position/size controls, and pure-Rust frame-level breath-silence trimming (`≤150ms`) with one-click **MP3 + CapCut SRT + 1080×1920 Styled ASS** export.
+- **Multi-Engine Cloud Voice Cloning, Voice Design & NLE Video Dubbing Studio**:
+  - Added direct cloud voice cloning and Voice Design workflows across supported BYOK providers (ElevenLabs, MiniMax, Fish Audio) directly inside `Record My Voice`.
+  - Launched **Video Dubbing Studio** (`VideoDubbingStudio`) in Scenario Center for importing video + SRT subtitles, time-aligned multi-engine dubbing, original audio mix preview, and synced WAV track export.
+
+### 更新说明
+- **场景 3 · 短视频口播与字幕工作台（`ShortVideoStudio` + `ShortVideoTimeline`）正式上线**：
+  - 在「场景中心」独立上线短视频口播专属工作台（与「我的文档」完全隔离）：顶部内置 **字数 ↔ 时长实时完播率进度条**（支持 `15s / 30s / 40s / 60s / 90s` 黄金完播目标）、左侧 **分镜口播卡片（3 秒钩子 / 核心卖点 / 结尾转化）** 与 **粘贴整稿智能拆稿**，修改单段仅局部重合成、其余段落秒级命中 SHA-256 缓存。
+  - 全新打造 **OpenFilm 风格高分 `<canvas>` 双轨时间轴**：配备走带控制栏、`MM:SS.ff` 时间码、实时 `OUT` 电平表与 `100%–400%` 缩放；**`A1 口播干声` 轨** 支持镜像波形、段间「紧缩静音」可视化与水平拖拽微调停顿，**`T1 智能字幕` 轨** 与剪映断行实时联动并支持点击跳转。
+  - 右侧提供 **手机 9:16 字幕安全区实时预览**，内置 **7 款 OpenFilm & 剪映字幕预设**（剪映爆款大字、极简白字、双语字幕、OpenFilm 动感逐词高亮、霓虹潮酷、资讯标签条、电影感衬线），支持安全区网格、位置与字号调节；内置纯 Rust 帧级 **自动紧缩气口静音（≤150ms）**，支持一键打包导出 **干声 MP3 + 剪映 SRT + 1080×1920 样式 ASS**。
+- **多引擎云端声音克隆、Voice Design 与视频翻译配音工作台**：
+  - 在「录制我的声音」中新增多引擎云端声音克隆与 Voice Design 能力（支持 ElevenLabs / MiniMax / Fish Audio）。
+  - 在场景中心上线 **视频翻译配音工作台（`VideoDubbingStudio`）**，支持导入视频 + SRT 字幕、多引擎时间码对齐配音、原片混音预览与对齐 WAV 导出。
+
 ## v1.3.0
 
 ### What's Changed

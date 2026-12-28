@@ -720,6 +720,181 @@ pub fn export_podcast_master_to_path(
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortVideoBeatAudioInput {
+    pub id: String,
+    pub audio_base64: String,
+    #[serde(default)]
+    pub pause_before_ms: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssembleShortVideoInput {
+    pub segments: Vec<ShortVideoBeatAudioInput>,
+    #[serde(default)]
+    pub silence_trim_ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssembledBeatTiming {
+    pub id: String,
+    pub start_secs: f64,
+    pub end_secs: f64,
+    pub duration_secs: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssembleShortVideoResult {
+    pub audio_base64: String,
+    pub total_duration_secs: f64,
+    pub timings: Vec<AssembledBeatTiming>,
+}
+
+/// Pure-Rust frame-level MP3 silence trimming and pause-aware concatenation for Short Video beats.
+pub fn assemble_short_video_mp3(
+    input: &AssembleShortVideoInput,
+) -> Result<AssembleShortVideoResult, String> {
+    if input.segments.is_empty() {
+        return Err("No beat audio segments provided.".to_string());
+    }
+
+    let mut trimmed_buffers: Vec<(String, Vec<u8>, u32, f64)> =
+        Vec::with_capacity(input.segments.len());
+
+    for seg in &input.segments {
+        let clean = seg
+            .audio_base64
+            .split_once(',')
+            .map(|(_, b)| b)
+            .unwrap_or(&seg.audio_base64);
+        let raw_bytes = BASE64
+            .decode(clean.trim())
+            .map_err(|e| format!("Invalid MP3 base64 for beat {}: {e}", seg.id))?;
+        let processed = match input.silence_trim_ms {
+            Some(max_ms) => tts_core::audio_post::trim_mp3_edge_silence(&raw_bytes, max_ms),
+            None => raw_bytes,
+        };
+        let frames = tts_core::audio_post::scan_mp3_frames(&processed);
+        let dur_secs: f64 = frames.iter().map(|f| f.duration_secs).sum();
+        let pause_ms = match input.silence_trim_ms {
+            Some(max_ms) => seg.pause_before_ms.min(max_ms),
+            None => seg.pause_before_ms,
+        };
+        trimmed_buffers.push((seg.id.clone(), processed, pause_ms, dur_secs));
+    }
+
+    let refs: Vec<(&[u8], u32)> = trimmed_buffers
+        .iter()
+        .enumerate()
+        .map(|(idx, (_, buf, pause_ms, _))| {
+            let applied_pause = if idx == 0 { 0 } else { *pause_ms };
+            (buf.as_slice(), applied_pause)
+        })
+        .collect();
+
+    let (combined, _concat_secs) = tts_core::audio_post::concat_mp3_with_pauses(&refs, None);
+
+    let mut cursor = 0.0_f64;
+    let mut timings = Vec::with_capacity(trimmed_buffers.len());
+    for (idx, (id, _, pause_ms, dur_secs)) in trimmed_buffers.iter().enumerate() {
+        if idx > 0 && *pause_ms > 0 {
+            cursor += (*pause_ms as f64) / 1000.0;
+        }
+        let start = cursor;
+        let end = start + *dur_secs;
+        timings.push(AssembledBeatTiming {
+            id: id.clone(),
+            start_secs: (start * 1000.0).round() / 1000.0,
+            end_secs: (end * 1000.0).round() / 1000.0,
+            duration_secs: (*dur_secs * 1000.0).round() / 1000.0,
+        });
+        cursor = end;
+    }
+
+    Ok(AssembleShortVideoResult {
+        audio_base64: BASE64.encode(&combined),
+        total_duration_secs: (cursor * 1000.0).round() / 1000.0,
+        timings,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportShortVideoBundleInput {
+    pub folder_name: String,
+    pub base_file_name: String,
+    pub audio_base64: String,
+    pub srt_content: String,
+    #[serde(default)]
+    pub ass_content: Option<String>,
+    #[serde(default)]
+    pub output_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportShortVideoBundleResult {
+    pub folder_path: String,
+    pub mp3_path: String,
+    pub srt_path: String,
+    pub ass_path: Option<String>,
+}
+
+/// Writes a one-click Short Video creator pack (`<name>.mp3` + `<name>.srt` + optional `<name>.ass`).
+pub fn export_short_video_bundle_to_dir(
+    target_dir: &Path,
+    input: &ExportShortVideoBundleInput,
+) -> Result<ExportShortVideoBundleResult, String> {
+    let clean_audio = input
+        .audio_base64
+        .split_once(',')
+        .map(|(_, b)| b)
+        .unwrap_or(&input.audio_base64);
+    let mp3_bytes = BASE64
+        .decode(clean_audio.trim())
+        .map_err(|e| format!("Invalid MP3 base64: {e}"))?;
+
+    std::fs::create_dir_all(target_dir)
+        .map_err(|e| format!("Failed to create bundle export folder: {e}"))?;
+
+    let stem = {
+        let s = sanitize_segment(&input.base_file_name);
+        if s.is_empty() {
+            "short-video".to_string()
+        } else {
+            s
+        }
+    };
+
+    let mp3_path = target_dir.join(format!("{stem}.mp3"));
+    std::fs::write(&mp3_path, &mp3_bytes)
+        .map_err(|e| format!("Failed to write MP3: {e}"))?;
+
+    let srt_path = target_dir.join(format!("{stem}.srt"));
+    std::fs::write(&srt_path, input.srt_content.as_bytes())
+        .map_err(|e| format!("Failed to write SRT: {e}"))?;
+
+    let ass_path = if let Some(ass) = input.ass_content.as_ref().filter(|s| !s.trim().is_empty()) {
+        let p = target_dir.join(format!("{stem}.ass"));
+        std::fs::write(&p, ass.as_bytes())
+            .map_err(|e| format!("Failed to write ASS: {e}"))?;
+        Some(p.display().to_string())
+    } else {
+        None
+    };
+
+    Ok(ExportShortVideoBundleResult {
+        folder_path: target_dir.display().to_string(),
+        mp3_path: mp3_path.display().to_string(),
+        srt_path: srt_path.display().to_string(),
+        ass_path,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -837,5 +1012,27 @@ mod tests {
         assert_eq!(compiled.blocks[1].pause_before_ms, 350);
         assert!(!compiled.blocks[0].content_hash.is_empty());
         assert_ne!(compiled.blocks[0].content_hash, compiled.blocks[1].content_hash);
+    }
+
+    #[test]
+    fn export_short_video_bundle_writes_mp3_srt_and_ass() {
+        let root = temp_scenarios_dir("sv-bundle");
+        let res = export_short_video_bundle_to_dir(
+            &root,
+            &ExportShortVideoBundleInput {
+                folder_name: "sv-demo".into(),
+                base_file_name: "40s-hook".into(),
+                audio_base64: BASE64.encode(b"FAKE_MP3_PAYLOAD"),
+                srt_content: "1\n00:00:00,000 --> 00:00:02,000\nHello\n".into(),
+                ass_content: Some("[Script Info]\nTitle: Demo\n".into()),
+                output_dir: None,
+            },
+        )
+        .unwrap();
+
+        assert!(Path::new(&res.mp3_path).exists());
+        assert!(Path::new(&res.srt_path).exists());
+        assert!(Path::new(res.ass_path.as_ref().unwrap()).exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

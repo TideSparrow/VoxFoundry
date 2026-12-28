@@ -95,6 +95,7 @@ import { ScenarioCenterPanel } from "./components/ScenarioCenterPanel";
 import { WeChatDialogueStudio } from "./components/WeChatDialogueStudio";
 import { PodcastMultitrackStudio } from "./components/PodcastMultitrackStudio";
 import { VideoDubbingStudio } from "./components/VideoDubbingStudio";
+import { ShortVideoStudio } from "./components/ShortVideoStudio";
 import {
   getScenarioDefinition,
   type ScenarioDefinition,
@@ -6422,6 +6423,40 @@ export default function App() {
                 defaultVoice={selectedVoice}
                 defaultRate={rate}
                 onBack={closeScenarioModalSmoothly}
+              />
+            )}
+            {activeScenarioRoute.def.kind === "short-video" && (
+              <ShortVideoStudio
+                locale={locale}
+                t={t}
+                isDark={isDark}
+                inTauri={inTauri}
+                allVoices={allVoices}
+                myVoices={myVoiceInfos}
+                favoriteVoices={favoriteVoices}
+                favoriteVoiceIds={favoriteVoiceSet}
+                recentVoices={recentVoices}
+                recommendedVoices={recommendedVoices}
+                otherVoices={otherVoices}
+                voiceAliases={voiceAliases}
+                loadingPreviewVoice={loadingPreviewVoice}
+                playingPreviewVoice={playingPreviewVoice}
+                onPreviewVoice={(v) => void handlePreviewVoice(v)}
+                onToggleFavoriteVoice={toggleFavoriteVoice}
+                onOpenRecordMyVoice={
+                  inTauri ? () => setRecordMyVoiceOpen(true) : undefined
+                }
+                onOpenCloudSettings={() => {
+                  setSettingsInitialSection("cloudtts");
+                  setSettingsOpen(true);
+                }}
+                defaultVoice={selectedVoice}
+                defaultRate={rate}
+                defaultPitch={pitch}
+                defaultExportDir={defaultExportDir || undefined}
+                initialProjectId={activeScenarioRoute.projectId}
+                onBack={closeScenarioModalSmoothly}
+                onSaveAsDocument={handleSaveScenarioAsDocument}
               />
             )}
           </div>

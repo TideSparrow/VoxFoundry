@@ -330,3 +330,67 @@ export async function exportPodcastMasterAudioBridge(params: {
     },
   });
 }
+
+export interface AssembledBeatTiming {
+  id: string;
+  startSecs: number;
+  endSecs: number;
+  durationSecs: number;
+}
+
+export interface AssembleShortVideoResult {
+  audioBase64: string;
+  totalDurationSecs: number;
+  timings: AssembledBeatTiming[];
+}
+
+export async function assembleShortVideoAudioBridge(params: {
+  segments: Array<{
+    id: string;
+    audioBase64: string;
+    pauseBeforeMs: number;
+  }>;
+  silenceTrimMs?: number | null;
+}): Promise<AssembleShortVideoResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("MP3 assembly requires the VoxFoundry desktop app.");
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<AssembleShortVideoResult>("assemble_short_video_audio", {
+    input: {
+      segments: params.segments,
+      silenceTrimMs: params.silenceTrimMs ?? null,
+    },
+  });
+}
+
+export interface ExportShortVideoBundleResult {
+  folderPath: string;
+  mp3Path: string;
+  srtPath: string;
+  assPath: string | null;
+}
+
+export async function exportShortVideoBundleBridge(params: {
+  folderName: string;
+  baseFileName: string;
+  audioBase64: string;
+  srtContent: string;
+  assContent?: string;
+  outputDir?: string;
+}): Promise<ExportShortVideoBundleResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("Bundle export requires the VoxFoundry desktop app.");
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<ExportShortVideoBundleResult>("export_short_video_bundle", {
+    input: {
+      folderName: params.folderName,
+      baseFileName: params.baseFileName,
+      audioBase64: params.audioBase64,
+      srtContent: params.srtContent,
+      assContent: params.assContent ?? null,
+      outputDir: params.outputDir ?? null,
+    },
+  });
+}

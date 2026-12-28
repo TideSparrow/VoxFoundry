@@ -95,6 +95,31 @@ export const SCENARIO_CATALOG: ScenarioDefinition[] = [
       fr: "Import vidéo + SRT · Doublage synchronisé · Export piste WAV alignée",
     },
   },
+  {
+    kind: "short-video",
+    category: "creation",
+    tier: 1,
+    exportProfile: "short-video:jianying-pop:40:safe-bottom:md:wrap1",
+    accent: "#f97316",
+    targetVersion: "v1.4.0",
+    ready: true,
+    titles: {
+      en: "Short Video Voiceover & Captions",
+      "zh-CN": "短视频口播与字幕工作台",
+      ja: "ショート動画ナレーション＆字幕",
+      ko: "숏폼 보이스오버 & 자막 스튜디오",
+      es: "Estudio de Voz y Subtítulos Shorts",
+      fr: "Studio Voix Off & Sous-titres Shorts",
+    },
+    subtitles: {
+      en: "Teleprompter beats · 9:16 safe-zone OpenFilm caption presets · Breath trim & CapCut SRT",
+      "zh-CN": "分镜口播局部重合成 · 9:16 字幕安全区与 OpenFilm 预设 · 气口紧缩与一键打包 MP3+剪映SRT",
+      ja: "ビート別再合成 · 9:16安全枠＆OpenFilm字幕プリセット · 無音短縮＆CapCut SRT",
+      ko: "비트별 부분 재합성 · 9:16 안전영역 OpenFilm 자막 프리셋 · 무음 압축 & 캡컷 SRT",
+      es: "Guion por bloques · Vista 9:16 con estilos OpenFilm · Recorte de silencios y SRT",
+      fr: "Découpage par scènes · Aperçu 9:16 styles OpenFilm · Silences réduits & SRT",
+    },
+  },
 ];
 
 export function getReadyScenarios(): ScenarioDefinition[] {
