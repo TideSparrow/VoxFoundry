@@ -341,6 +341,23 @@ export const ScenarioCenterPanel: React.FC<ScenarioCenterPanelProps> = ({
                             </span>
                           </div>
                         </div>
+                      ) : def.kind === "video-dubbing" ? (
+                        <div className="absolute inset-0">
+                          <img
+                            src="/scenarios/video-dubbing-preview.jpg"
+                            alt={def.titles[locale]}
+                            className="h-full w-full object-cover object-center transition duration-300 group-hover:scale-[1.03]"
+                          />
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/25" />
+                          <div className="absolute left-3 right-3 top-3 flex items-center justify-between">
+                            <span className="rounded-full border border-indigo-400/40 bg-zinc-950/75 px-2.5 py-0.5 font-mono text-[10px] font-medium text-indigo-300 backdrop-blur-sm">
+                              SRT · 4-Track
+                            </span>
+                            <span className="rounded-full border border-white/15 bg-zinc-950/75 px-2.5 py-0.5 text-[10px] font-medium text-zinc-200 backdrop-blur-sm">
+                              {locale === "zh-CN" ? "时间码对齐 · 导出 WAV" : "Time-Synced · WAV"}
+                            </span>
+                          </div>
+                        </div>
                       ) : def.kind === "short-video" ? (
                         <div className="absolute inset-0">
                           <img

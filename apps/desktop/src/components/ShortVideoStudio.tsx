@@ -10,6 +10,7 @@ import {
   FileText,
   FolderOpen,
   Grid,
+  Keyboard,
   Loader2,
   Package,
   Play,
@@ -63,7 +64,11 @@ import {
 } from "../lib/ttsBridge";
 import type { Cue, VoiceInfo } from "../lib/types";
 import type { VoiceAliasMap } from "../lib/voiceAliases";
-import { ShortVideoTimeline, type ShortVideoTimelineBeat } from "./ShortVideoTimeline";
+import {
+  ShortVideoTimeline,
+  type ShortVideoTimelineBeat,
+  type ShortVideoTimelineTool,
+} from "./ShortVideoTimeline";
 import { VoicePickerDropdown } from "./VoicePickerDropdown";
 
 interface ShortVideoStudioProps {
@@ -361,6 +366,14 @@ export const ShortVideoStudio: React.FC<ShortVideoStudioProps> = ({
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [liveLevel, setLiveLevel] = useState(0);
   const [auditioningBeatId, setAuditioningBeatId] = useState<string | null>(null);
+  const [timelineTool, setTimelineTool] = useState<ShortVideoTimelineTool>("select");
+  const [timelineZoom, setTimelineZoom] = useState<number>(1);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [historyVersion, setHistoryVersion] = useState(0);
+
+  // Undo / Redo stacks for timeline edits
+  const undoStackRef = useRef<ScenarioItem[][]>([]);
+  const redoStackRef = useRef<ScenarioItem[][]>([]);
 
   // Save / export toast
   const [toast, setToast] = useState<{ kind: "ok" | "err" | "info"; text: string } | null>(
@@ -885,18 +898,370 @@ export const ShortVideoStudio: React.FC<ShortVideoStudioProps> = ({
     [auditioningBeatId, getAudioContext, isZh, showToast, stopPlayback, synthesizeBeat],
   );
 
-  // Spacebar play/pause when not typing in input/textarea
+  // NLE timeline undo / redo & editing handlers
+  const commitItems = useCallback((updater: (prev: ScenarioItem[]) => ScenarioItem[]) => {
+    setProject((prev) => {
+      const nextItems = updater(prev.items);
+      if (nextItems === prev.items) return prev;
+      undoStackRef.current.push(prev.items);
+      if (undoStackRef.current.length > 50) undoStackRef.current.shift();
+      redoStackRef.current = [];
+      setHistoryVersion((v) => v + 1);
+      return { ...prev, items: nextItems, updatedAtMs: Date.now() };
+    });
+  }, []);
+
+  const handleUndoTimeline = useCallback(() => {
+    const prevItems = undoStackRef.current.pop();
+    if (!prevItems) return;
+    stopPlayback();
+    setProject((cur) => {
+      redoStackRef.current.push(cur.items);
+      return { ...cur, items: prevItems, updatedAtMs: Date.now() };
+    });
+    setHistoryVersion((v) => v + 1);
+    showToast(isZh ? "已撤销" : "Undone", "info");
+  }, [isZh, showToast, stopPlayback]);
+
+  const handleRedoTimeline = useCallback(() => {
+    const nextItems = redoStackRef.current.pop();
+    if (!nextItems) return;
+    stopPlayback();
+    setProject((cur) => {
+      undoStackRef.current.push(cur.items);
+      return { ...cur, items: nextItems, updatedAtMs: Date.now() };
+    });
+    setHistoryVersion((v) => v + 1);
+    showToast(isZh ? "已重做" : "Redone", "info");
+  }, [isZh, showToast, stopPlayback]);
+
+  const handleReorderBeat = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      if (fromIndex === toIndex) return;
+      stopPlayback();
+      commitItems((prev) => {
+        if (
+          fromIndex < 0 ||
+          fromIndex >= prev.length ||
+          toIndex < 0 ||
+          toIndex >= prev.length
+        ) {
+          return prev;
+        }
+        const next = [...prev];
+        const [moved] = next.splice(fromIndex, 1);
+        next.splice(toIndex, 0, moved);
+        return next.map((item, idx) => ({
+          ...item,
+          pauseBeforeMs: idx === 0 ? 0 : Math.max(80, item.pauseBeforeMs || 140),
+        }));
+      });
+      showToast(isZh ? "已调整分镜顺序" : "Reordered beat", "info");
+    },
+    [commitItems, isZh, showToast, stopPlayback],
+  );
+
+  const handleAdjustBeatPauseTimeline = useCallback(
+    (beatId: string, pauseMs: number) => {
+      const clamped = Math.max(0, Math.min(3000, Math.round(pauseMs)));
+      if (silenceTrimEnabled && clamped > silenceTrimMs) {
+        setSilenceTrimEnabled(false);
+        showToast(
+          isZh
+            ? `已设为 ${clamped}ms 停顿（自动关闭气口紧缩上限）`
+            : `Set pause to ${clamped}ms (auto-trim cap disabled)`,
+          "info",
+        );
+      }
+      commitItems((prev) =>
+        prev.map((item) =>
+          item.id === beatId ? { ...item, pauseBeforeMs: clamped } : item,
+        ),
+      );
+    },
+    [commitItems, isZh, showToast, silenceTrimEnabled, silenceTrimMs],
+  );
+
+  const handleSplitBeatAtTime = useCallback(
+    (beatId: string, splitSec: number) => {
+      const tb = timelineBeats.find((b) => b.id === beatId);
+      if (!tb) return;
+      if (splitSec <= tb.startSec + 0.15 || splitSec >= tb.endSec - 0.15) {
+        showToast(
+          isZh ? "剪切位置太靠近分镜边缘" : "Split point is too close to clip edge",
+          "info",
+        );
+        return;
+      }
+      const ratio = (splitSec - tb.startSec) / Math.max(0.1, tb.endSec - tb.startSec);
+      const raw = tb.text.trim();
+      if (raw.length < 2) {
+        showToast(isZh ? "分镜台词过短，无法分割" : "Beat text is too short to split", "info");
+        return;
+      }
+      const target = Math.max(1, Math.min(raw.length - 1, Math.round(raw.length * ratio)));
+      const radius = Math.min(10, Math.floor(raw.length / 3));
+      let bestIdx = target;
+      for (let off = 0; off <= radius; off++) {
+        if (target + off < raw.length - 1 && /[，。！？,.!?;；、\s]/.test(raw[target + off])) {
+          bestIdx = target + off + 1;
+          break;
+        }
+        if (target - off > 1 && /[，。！？,.!?;；、\s]/.test(raw[target - off])) {
+          bestIdx = target - off + 1;
+          break;
+        }
+      }
+      const textA = raw.slice(0, bestIdx).trim() || raw.slice(0, target);
+      const textB = raw.slice(bestIdx).trim() || raw.slice(target);
+      const newId = `beat-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+
+      stopPlayback();
+      commitItems((prev) => {
+        const idx = prev.findIndex((i) => i.id === beatId);
+        if (idx === -1) return prev;
+        const orig = prev[idx];
+        const baseLabel = (orig.label || (isZh ? `分镜 ${idx + 1}` : `Beat ${idx + 1}`)).replace(
+          /\s*\([12]\)$/,
+          "",
+        );
+        const left: ScenarioItem = {
+          ...orig,
+          label: `${baseLabel} (1)`,
+          text: textA,
+        };
+        const right: ScenarioItem = {
+          ...orig,
+          id: newId,
+          label: `${baseLabel} (2)`,
+          text: textB,
+          pauseBeforeMs: 120,
+        };
+        const next = [...prev];
+        next.splice(idx, 1, left, right);
+        return next;
+      });
+      setActiveBeatId(newId);
+      showToast(isZh ? "已分割分镜，改动段可一键重合成" : "Beat split — render modified clips when ready", "ok");
+    },
+    [commitItems, isZh, showToast, stopPlayback, timelineBeats],
+  );
+
+  const handleSplitAtPlayhead = useCallback(() => {
+    const selected = timelineBeats.find(
+      (b) => b.id === activeBeatId && playheadSec > b.startSec + 0.15 && playheadSec < b.endSec - 0.15,
+    );
+    const target =
+      selected ??
+      timelineBeats.find((b) => playheadSec > b.startSec + 0.15 && playheadSec < b.endSec - 0.15);
+    if (!target) {
+      showToast(
+        isZh ? "请先将播放头移到某段分镜内部再分割" : "Move the playhead inside a beat to split",
+        "info",
+      );
+      return;
+    }
+    handleSplitBeatAtTime(target.id, playheadSec);
+  }, [activeBeatId, handleSplitBeatAtTime, isZh, playheadSec, showToast, timelineBeats]);
+
+  const handleDuplicateSelectedBeat = useCallback(() => {
+    if (!activeBeatId) return;
+    const newId = `beat-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    commitItems((prev) => {
+      const idx = prev.findIndex((i) => i.id === activeBeatId);
+      if (idx === -1) return prev;
+      const orig = prev[idx];
+      const copy: ScenarioItem = {
+        ...orig,
+        id: newId,
+        label: `${orig.label || (isZh ? "分镜" : "Beat")} Copy`,
+        pauseBeforeMs: Math.max(120, orig.pauseBeforeMs || 140),
+      };
+      const next = [...prev];
+      next.splice(idx + 1, 0, copy);
+      return next;
+    });
+    setActiveBeatId(newId);
+    showToast(isZh ? "已复制选中分镜" : "Duplicated beat", "info");
+  }, [activeBeatId, commitItems, isZh, showToast]);
+
+  const handleDeleteSelectedBeat = useCallback(() => {
+    if (!activeBeatId || project.items.length <= 1) return;
+    stopPlayback();
+    commitItems((prev) => {
+      const next = prev.filter((i) => i.id !== activeBeatId);
+      return next.map((item, idx) =>
+        idx === 0 ? { ...item, pauseBeforeMs: 0 } : item,
+      );
+    });
+    setActiveBeatId(null);
+    showToast(isZh ? "已删除选中分镜" : "Deleted beat", "info");
+  }, [activeBeatId, commitItems, isZh, project.items.length, showToast, stopPlayback]);
+
+  // OpenFilm-style keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== "Space") return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      e.preventDefault();
-      handleTogglePlay();
+      if (smartPasteOpen) {
+        if (e.key === "Escape") setSmartPasteOpen(false);
+        return;
+      }
+      if (e.key === "Escape" && shortcutsOpen) {
+        setShortcutsOpen(false);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) {
+        return;
+      }
+
+      const mod = e.metaKey || e.ctrlKey;
+      const lower = e.key.toLowerCase();
+
+      if (mod && lower === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedoTimeline();
+        else handleUndoTimeline();
+        return;
+      }
+      if (mod && lower === "y") {
+        e.preventDefault();
+        handleRedoTimeline();
+        return;
+      }
+      if ((mod && lower === "b") || (!mod && lower === "s")) {
+        e.preventDefault();
+        handleSplitAtPlayhead();
+        return;
+      }
+      if (mod && lower === "d") {
+        e.preventDefault();
+        handleDuplicateSelectedBeat();
+        return;
+      }
+      if (mod) return;
+
+      switch (e.key) {
+        case " ":
+          e.preventDefault();
+          handleTogglePlay();
+          break;
+        case "v":
+        case "V":
+          e.preventDefault();
+          setTimelineTool("select");
+          break;
+        case "c":
+        case "C":
+          e.preventDefault();
+          setTimelineTool("razor");
+          break;
+        case "j":
+        case "J": {
+          e.preventDefault();
+          const sec = Math.max(0, playheadSec - 1);
+          setPlayheadSec(sec);
+          if (isPlaying) void startPlaybackFrom(sec);
+          break;
+        }
+        case "k":
+        case "K":
+          e.preventDefault();
+          if (isPlaying) stopPlayback();
+          break;
+        case "l":
+        case "L": {
+          e.preventDefault();
+          const sec = Math.min(totalDurationSec, playheadSec + 1);
+          setPlayheadSec(sec);
+          if (isPlaying) void startPlaybackFrom(sec);
+          break;
+        }
+        case "ArrowLeft": {
+          e.preventDefault();
+          const sec = Math.max(0, playheadSec - (e.shiftKey ? 1 : 0.1));
+          setPlayheadSec(sec);
+          if (isPlaying) void startPlaybackFrom(sec);
+          break;
+        }
+        case "ArrowRight": {
+          e.preventDefault();
+          const sec = Math.min(totalDurationSec, playheadSec + (e.shiftKey ? 1 : 0.1));
+          setPlayheadSec(sec);
+          if (isPlaying) void startPlaybackFrom(sec);
+          break;
+        }
+        case "Home":
+        case "0":
+          e.preventDefault();
+          setPlayheadSec(0);
+          if (isPlaying) void startPlaybackFrom(0);
+          break;
+        case "[": {
+          e.preventDefault();
+          const prevBeat = [...timelineBeats]
+            .reverse()
+            .find((b) => b.startSec < playheadSec - 0.15);
+          if (prevBeat) {
+            setActiveBeatId(prevBeat.id);
+            setPlayheadSec(prevBeat.startSec);
+            if (isPlaying) void startPlaybackFrom(prevBeat.startSec);
+          }
+          break;
+        }
+        case "]": {
+          e.preventDefault();
+          const nextBeat = timelineBeats.find((b) => b.startSec > playheadSec + 0.15);
+          if (nextBeat) {
+            setActiveBeatId(nextBeat.id);
+            setPlayheadSec(nextBeat.startSec);
+            if (isPlaying) void startPlaybackFrom(nextBeat.startSec);
+          }
+          break;
+        }
+        case "Delete":
+        case "Backspace":
+          e.preventDefault();
+          handleDeleteSelectedBeat();
+          break;
+        case "m":
+        case "M":
+          e.preventDefault();
+          setVoiceMuted((v) => !v);
+          break;
+        case "=":
+        case "+":
+          e.preventDefault();
+          setTimelineZoom((z) => Math.min(4, Number((z + 0.5).toFixed(1))));
+          break;
+        case "-":
+          e.preventDefault();
+          setTimelineZoom((z) => Math.max(1, Number((z - 0.5).toFixed(1))));
+          break;
+        case "?":
+          e.preventDefault();
+          setShortcutsOpen((o) => !o);
+          break;
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleTogglePlay]);
+  }, [
+    smartPasteOpen,
+    shortcutsOpen,
+    handleUndoTimeline,
+    handleRedoTimeline,
+    handleSplitAtPlayhead,
+    handleDuplicateSelectedBeat,
+    handleDeleteSelectedBeat,
+    handleTogglePlay,
+    isPlaying,
+    playheadSec,
+    totalDurationSec,
+    timelineBeats,
+    startPlaybackFrom,
+    stopPlayback,
+  ]);
 
   // Persist project
   const handleSaveProject = useCallback(async () => {
@@ -2091,6 +2456,12 @@ export const ShortVideoStudio: React.FC<ShortVideoStudioProps> = ({
         activeBeatId={activeBeatId}
         activeCueId={activeCue?.id ?? null}
         dirtyCount={dirtyBeats.length}
+        tool={timelineTool}
+        zoom={timelineZoom}
+        canUndo={historyVersion >= 0 && undoStackRef.current.length > 0}
+        canRedo={historyVersion >= 0 && redoStackRef.current.length > 0}
+        onChangeTool={setTimelineTool}
+        onChangeZoom={setTimelineZoom}
         onTogglePlay={handleTogglePlay}
         onSeek={(sec, restart) => {
           setPlayheadSec(sec);
@@ -2107,9 +2478,15 @@ export const ShortVideoStudio: React.FC<ShortVideoStudioProps> = ({
           void startPlaybackFrom(startSec);
         }}
         onToggleVoiceMute={() => setVoiceMuted((v) => !v)}
-        onAdjustBeatPause={(beatId, pauseMs) =>
-          handleUpdateBeat(beatId, { pauseBeforeMs: pauseMs })
-        }
+        onAdjustBeatPause={handleAdjustBeatPauseTimeline}
+        onReorderBeat={handleReorderBeat}
+        onSplitAtPlayhead={handleSplitAtPlayhead}
+        onSplitBeatAtTime={handleSplitBeatAtTime}
+        onDuplicateSelected={handleDuplicateSelectedBeat}
+        onDeleteSelected={handleDeleteSelectedBeat}
+        onUndo={handleUndoTimeline}
+        onRedo={handleRedoTimeline}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         onSynthesizeDirty={() => void synthesizeMissingBeats()}
       />
 
@@ -2245,6 +2622,60 @@ export const ShortVideoStudio: React.FC<ShortVideoStudioProps> = ({
                 <Download className="h-3.5 w-3.5" />
                 <span>{isZh ? "拆分为分镜" : "Split into Beats"}</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* OPENFILM KEYBOARD SHORTCUTS CHEAT SHEET MODAL */}
+      {shortcutsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShortcutsOpen(false);
+          }}
+        >
+          <div className="w-full max-w-md space-y-3 rounded-2xl border border-white/[0.1] bg-[#161920] p-5 text-zinc-100 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <Keyboard className="h-4 w-4 text-orange-400" />
+                <span>{isZh ? "时间轴快捷键（OpenFilm 风格）" : "Timeline Shortcuts"}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(false)}
+                className="rounded-md p-1 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-1.5 text-xs">
+              {(
+                [
+                  ["Space", isZh ? "播放 / 暂停" : "Play / Pause"],
+                  ["J / K / L", isZh ? "后退 1s / 暂停 / 前进 1s" : "Back 1s / Pause / Forward 1s"],
+                  ["← / → (Shift)", isZh ? "微调播放头 ±0.1s（±1s）" : "Nudge playhead ±0.1s (±1s)"],
+                  ["Home / 0", isZh ? "回到开头 00:00" : "Jump to start 00:00"],
+                  ["[ / ]", isZh ? "跳到上一条 / 下一条分镜" : "Previous / Next beat"],
+                  ["V / C", isZh ? "选择工具 / 剃刀剪切工具" : "Select / Razor tool"],
+                  ["S / ⌘B", isZh ? "在播放头处分割分镜" : "Split beat at playhead"],
+                  ["⌘D", isZh ? "复制选中分镜" : "Duplicate selected beat"],
+                  ["Delete / ⌫", isZh ? "删除选中分镜" : "Delete selected beat"],
+                  ["⌘Z / ⇧⌘Z", isZh ? "撤销 / 重做" : "Undo / Redo"],
+                  ["M", isZh ? "静音 / 取消静音口播轨" : "Mute / Unmute voiceover"],
+                  ["+ / - / ⌘滚轮", isZh ? "放大 / 缩小时间轴" : "Zoom timeline in / out"],
+                ] as const
+              ).map(([keys, desc]) => (
+                <div
+                  key={keys}
+                  className="flex items-center justify-between rounded-lg bg-[#0e1014] px-3 py-1.5"
+                >
+                  <span className="text-zinc-300">{desc}</span>
+                  <kbd className="rounded border border-white/10 bg-[#181b22] px-1.5 py-0.5 font-mono text-[10px] text-orange-400">
+                    {keys}
+                  </kbd>
+                </div>
+              ))}
             </div>
           </div>
         </div>
