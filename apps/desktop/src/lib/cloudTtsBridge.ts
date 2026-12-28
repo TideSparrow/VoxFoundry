@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  CloudCloneResult,
   CloudProviderId,
   CloudProviderTestResult,
   CloudTtsConfig,
+  CloudVoiceDesignResult,
   VoiceInfo,
 } from "./types";
 
@@ -249,5 +251,31 @@ export async function testCloudTtsProviderBridge(
   return await invoke<CloudProviderTestResult>("test_cloud_tts_provider", {
     provider,
     config,
+  });
+}
+
+export async function cloneCloudVoiceBridge(input: {
+  provider: CloudProviderId;
+  name: string;
+  audioBase64: string;
+  audioExt?: string;
+}): Promise<CloudCloneResult> {
+  return await invoke<CloudCloneResult>("clone_cloud_voice_cmd", {
+    provider: input.provider,
+    name: input.name,
+    audioBase64: input.audioBase64,
+    audioExt: input.audioExt ?? "wav",
+  });
+}
+
+export async function designCloudVoiceBridge(input: {
+  name: string;
+  prompt: string;
+  previewText: string;
+}): Promise<CloudVoiceDesignResult> {
+  return await invoke<CloudVoiceDesignResult>("design_cloud_voice_cmd", {
+    name: input.name,
+    prompt: input.prompt,
+    previewText: input.previewText,
   });
 }

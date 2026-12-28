@@ -4,13 +4,13 @@
 
 # VoxFoundry
 
-**开源、本地优先的 AI 语音工作站。**  
-纯 Rust 原生打造（~5.3 MB 安装包）：支持 10 秒离线声音克隆（MLX / PyTorch / 自定义本地引擎）、310+ 神经音色 Markdown 多角色编排、自定义发音词典、逐句高亮字幕与独立网页播放器导出、全局划词朗读悬浮球，以及原生 AI Agent MCP 协议——零 API Key 开箱即用。
+**轻量级（~5.3 MB）开源 AI 语音、播客与视频配音工作站 —— 纯 Rust + Tauri 原生打造。**  
+MIT 协议开源的桌面级语音创作平台：免显卡零 Key 开箱畅用 310+ 免费神经音色，自带 Key 聚合 **fal.ai**、**豆包语音大模型 3.0**、**ElevenLabs**、**MiniMax**、**Fish Audio**、**OpenAI**、**Azure**，支持一次录音多引擎一键克隆、文字捏声音（Voice Design）、AI 播客多轨时间轴、视频 SRT 翻译配音、多皮肤聊天对话 MP4 工坊、全局划词朗读与原生 MCP 协议。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-18181B.svg?style=flat-square)](LICENSE)
-[![Voices](https://img.shields.io/badge/音色引擎-本地克隆%20%2B%20310%2B%20神经语音-0F766E.svg?style=flat-square)](https://github.com/TideSparrow/VoxFoundry/releases/latest)
+[![Voices](https://img.shields.io/badge/语音引擎-本地克隆%20%2B%20豆包3.0%20%2B%20ElevenLabs%20%2B%20fal.ai%20%2B%20310%2B免费-0F766E.svg?style=flat-square)](https://github.com/TideSparrow/VoxFoundry/releases/latest)
 [![Release](https://img.shields.io/badge/下载-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Android-2563EB.svg?style=flat-square)](https://github.com/TideSparrow/VoxFoundry/releases/latest)
-[![Bundle Size](https://img.shields.io/badge/macOS%20DMG-5.3%20MB-18181B.svg?style=flat-square)](https://github.com/TideSparrow/VoxFoundry/releases/latest)
+[![Bundle Size](https://img.shields.io/badge/macOS%20DMG-~5.3%20MB-18181B.svg?style=flat-square)](https://github.com/TideSparrow/VoxFoundry/releases/latest)
 [![GitHub Stars](https://img.shields.io/github/stars/TideSparrow/VoxFoundry?style=flat-square&color=18181B)](https://github.com/TideSparrow/VoxFoundry/stargazers)
 [![请我喝杯咖啡](https://img.shields.io/badge/请我喝杯咖啡-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=000000)](https://buymeacoffee.com/marklongpcm)
 
@@ -25,6 +25,31 @@
 </div>
 
 ---
+
+## 核心创作场景一览
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>🎙️ AI 播客多轨工作台</strong><br />
+      动态多人波形时间轴、负值插话重叠（-2500ms）、-16 LUFS 响度标准、BGM 自动压低（Ducking）、音效轨与离线 Shownotes 网页一键导出。
+    </td>
+    <td width="50%" valign="top">
+      <strong>🎬 视频翻译配音工作台</strong><br />
+      导入本地视频与翻译后的 SRT 字幕，按时间码精准合成全引擎配音，支持原片音量混音同步预览与对齐 WAV 音轨导出。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>🧬 多引擎一键克隆 & 文字捏声音</strong><br />
+      10 秒录音同时多选克隆至本地离线模型（F5-TTS / Qwen3-TTS）与 ElevenLabs / MiniMax / Fish Audio / fal.ai；也支持用文字描述直接生成定制音色（Voice Design）。
+    </td>
+    <td width="50%" valign="top">
+      <strong>💬 聊天对话视频工坊 & 全局划词朗读</strong><br />
+      微信 / iMessage / Discord 6 套皮肤一键导出 9:16 竖屏 MP4；全局划词悬浮球随时听文档；内置 MCP 协议让 AI Agent 直接驱动配音。
+    </td>
+  </tr>
+</table>
 
 ## 视频简介
 

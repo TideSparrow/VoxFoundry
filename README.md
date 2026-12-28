@@ -4,13 +4,13 @@
 
 # VoxFoundry
 
-**The open-source, local-first AI voice workstation.**  
-Built in Rust (~5.3 MB native app). Clone your own voice offline via MLX/PyTorch, orchestrate 310+ neural voices in Markdown, customize pronunciation rules, export sentence-synced MP3/SRT/VTT & standalone web players, read anything aloud globally, and connect AI agents via MCP — zero API keys required.
+**The lightweight (~5.3 MB) open-source AI voice, podcast & video dubbing workstation — built in Rust + Tauri.**  
+An MIT-licensed desktop alternative to ElevenLabs Studio: clone your voice offline or across multiple BYOK cloud engines (**fal.ai**, **Doubao Seed TTS 3.0**, **ElevenLabs**, **MiniMax**, **Fish Audio**, **OpenAI**, **Azure**), design new voices from text prompts, produce multitrack podcasts (-16 LUFS + BGM ducking), dub videos from SRT timestamps, generate 9:16 chat dialogue MP4s, and run 310+ free neural voices out of the box.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-18181B.svg?style=flat-square)](LICENSE)
-[![Voices](https://img.shields.io/badge/Voices-Local%20Clone%20%2B%20310%2B%20Neural-0F766E.svg?style=flat-square)](https://github.com/TideSparrow/VoxFoundry/releases/latest)
+[![Engines](https://img.shields.io/badge/Engines-Local%20Clone%20%2B%20fal.ai%20%2B%20Doubao%203.0%20%2B%20ElevenLabs%20%2B%20310%2B%20Free-0F766E.svg?style=flat-square)](https://github.com/TideSparrow/VoxFoundry/releases/latest)
 [![Release](https://img.shields.io/badge/Download-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Android-2563EB.svg?style=flat-square)](https://github.com/TideSparrow/VoxFoundry/releases/latest)
-[![Bundle Size](https://img.shields.io/badge/macOS%20DMG-5.3%20MB-18181B.svg?style=flat-square)](https://github.com/TideSparrow/VoxFoundry/releases/latest)
+[![Bundle Size](https://img.shields.io/badge/macOS%20DMG-~5.3%20MB-18181B.svg?style=flat-square)](https://github.com/TideSparrow/VoxFoundry/releases/latest)
 [![GitHub Stars](https://img.shields.io/github/stars/TideSparrow/VoxFoundry?style=flat-square&color=18181B)](https://github.com/TideSparrow/VoxFoundry/stargazers)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=000000)](https://buymeacoffee.com/marklongpcm)
 
@@ -25,6 +25,31 @@ Built in Rust (~5.3 MB native app). Clone your own voice offline via MLX/PyTorch
 </div>
 
 ---
+
+## What You Can Build in VoxFoundry
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>🎙️ AI Podcast Multitrack Studio</strong><br />
+      Dynamic multi-speaker waveform timeline, negative crosstalk overlap (-2500ms), -16 LUFS loudness mastering, auto-ducking BGM, SFX lane, and offline Shownotes HTML export.
+    </td>
+    <td width="50%" valign="top">
+      <strong>🎬 Video Dubbing Studio</strong><br />
+      Import local videos + SRT subtitles, synthesize time-aligned dubbing with any local/cloud voice, preview synced with original volume mix, and export aligned WAV tracks.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>🧬 Multi-Engine Voice Clone & Voice Design</strong><br />
+      Record 10s once to clone offline (F5-TTS / Qwen3-TTS) or multi-select cloud targets (ElevenLabs, MiniMax, Fish Audio, fal.ai) in one click — or design a brand-new voice from a text prompt.
+    </td>
+    <td width="50%" valign="top">
+      <strong>💬 Multi-Skin Chat Video Studio & Global Reader</strong><br />
+      Turn scripts into 9:16 WeChat / iMessage / Discord MP4 videos, read any highlighted text aloud globally via Quick Read Orb, or automate everything with built-in MCP tools.
+    </td>
+  </tr>
+</table>
 
 ## Video Walkthrough
 

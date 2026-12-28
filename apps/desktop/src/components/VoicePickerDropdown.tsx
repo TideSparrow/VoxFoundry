@@ -174,9 +174,11 @@ export function VoicePickerDropdown({
     [activeVoice, voiceAliases, locale]
   );
 
+  const effectiveVoiceId = activeVoice?.shortName ?? selectedVoice;
+
   const activeCloudBadge = useMemo(
-    () => getCloudProviderBadge(selectedVoice, locale),
-    [selectedVoice, locale]
+    () => getCloudProviderBadge(effectiveVoiceId, locale),
+    [effectiveVoiceId, locale]
   );
 
   useEffect(() => {
@@ -504,7 +506,7 @@ export function VoicePickerDropdown({
             >
               {activeCloudBadge.label}
             </span>
-          ) : selectedVoice.startsWith("local:") ? (
+          ) : effectiveVoiceId.startsWith("local:") ? (
             <span className="shrink-0 rounded border border-indigo-500/25 bg-indigo-500/15 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-indigo-400">
               {locale === "zh-CN" ? "本地" : "Local"}
             </span>

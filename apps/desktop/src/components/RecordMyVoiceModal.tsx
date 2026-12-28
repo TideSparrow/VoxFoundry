@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Check,
+  Cloud,
+  Cpu,
   Loader2,
   Mic,
   Play,
   ShieldCheck,
+  Sparkles,
   Square,
   Trash2,
   Upload,
@@ -12,6 +15,10 @@ import {
   X,
 } from "lucide-react";
 import type { LocaleCode } from "../i18n/locales";
+import {
+  cloneCloudVoiceBridge,
+  designCloudVoiceBridge,
+} from "../lib/cloudTtsBridge";
 import {
   deleteLocalVoiceBridge,
   LOCAL_VOICE_PREFIX,
@@ -23,16 +30,24 @@ import {
   stopNativeMicRecordingBridge,
 } from "../lib/localVoiceBridge";
 import { isTauriRuntime } from "../lib/ttsBridge";
-import type { LocalVoiceProfile } from "../lib/types";
+import type {
+  CloudProviderId,
+  CloudTtsConfig,
+  LocalVoiceProfile,
+} from "../lib/types";
+
+type CloneTargetId = "local" | "elevenlabs" | "minimax" | "fish" | "fal";
 
 interface RecordMyVoiceModalProps {
   open: boolean;
   onClose: () => void;
   locale: LocaleCode;
   localVoices: LocalVoiceProfile[];
+  cloudTtsConfig?: CloudTtsConfig;
   onVoicesChanged: () => Promise<void> | void;
   onSelectVoice?: (voiceShortName: string) => void;
   onOpenLocalSettings?: () => void;
+  onOpenCloudSettings?: () => void;
 }
 
 const SAMPLE_SCRIPTS = {
@@ -47,13 +62,54 @@ export function RecordMyVoiceModal({
   onClose,
   locale,
   localVoices,
+  cloudTtsConfig,
   onVoicesChanged,
   onSelectVoice,
   onOpenLocalSettings,
+  onOpenCloudSettings,
 }: RecordMyVoiceModalProps) {
   const isZh = locale === "zh-CN";
 
+  const [modalMode, setModalMode] = useState<"clone" | "design">("clone");
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [cloneTargets, setCloneTargets] = useState<CloneTargetId[]>(["local"]);
+  const [cloneBatchResults, setCloneBatchResults] = useState<
+    Array<{ target: CloneTargetId; ok: boolean; detail: string }>
+  >([]);
+  const [designName, setDesignName] = useState(
+    isZh ? "深夜电台女主播" : "Warm Podcast Host"
+  );
+  const [designPrompt, setDesignPrompt] = useState(
+    isZh
+      ? "温暖磁性的 28 岁电台女主播，语速舒缓自然，带柔和呼吸感与治愈情绪，咬字清晰。"
+      : "Warm, velvety 28-year-old female late-night radio host with gentle pacing, natural breathing, and comforting tone."
+  );
+  const [designPreviewText, setDesignPreviewText] = useState(
+    isZh
+      ? "晚上好，欢迎来到深夜电台。无论今天有多累，这一刻都可以慢慢放松下来。"
+      : "Good evening and welcome to the studio. Take a deep breath and let the story carry you away."
+  );
+  const [designing, setDesigning] = useState(false);
+  const [designResult, setDesignResult] = useState<{
+    shortName: string;
+    displayName: string;
+    previewAudioUrl: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setErrorMsg(null);
+    setCloneBatchResults([]);
+    setDesignResult(null);
+    setCloneTargets((prev) => {
+      const valid = prev.filter(
+        (id) =>
+          id === "local" ||
+          Boolean(cloudTtsConfig?.[id]?.enabled && cloudTtsConfig?.[id]?.apiKey?.trim())
+      );
+      return valid.length > 0 ? valid : ["local"];
+    });
+  }, [open, cloudTtsConfig]);
   const [scriptLang, setScriptLang] = useState<"zh" | "en">(isZh ? "zh" : "en");
   const [refText, setRefText] = useState<string>(
     isZh ? SAMPLE_SCRIPTS.zh : SAMPLE_SCRIPTS.en
@@ -309,30 +365,126 @@ export function RecordMyVoiceModal({
     setStep(2);
   };
 
-  const handleSaveProfile = async () => {
-    if (!capturedWav) return;
-    setSaving(true);
+  const isCloudTargetReady = (id: Exclude<CloneTargetId, "local">) => {
+    if (!cloudTtsConfig) return false;
+    const cfg = cloudTtsConfig[id];
+    return Boolean(cfg?.enabled && cfg?.apiKey?.trim().length > 0);
+  };
+
+  const toggleCloneTarget = (id: CloneTargetId) => {
+    setCloneBatchResults([]);
+    setCloneTargets((prev) => {
+      if (prev.includes(id)) {
+        const next = prev.filter((x) => x !== id);
+        return next.length > 0 ? next : prev;
+      }
+      return [...prev, id];
+    });
+  };
+
+  const targetDisplayName = (id: CloneTargetId) => {
+    switch (id) {
+      case "local":
+        return isZh ? "本地离线克隆" : "Local Offline";
+      case "elevenlabs":
+        return "ElevenLabs";
+      case "minimax":
+        return "MiniMax Speech";
+      case "fish":
+        return "Fish Audio";
+      case "fal":
+        return "fal.ai";
+    }
+  };
+
+  const handleDesignVoice = async () => {
+    setDesigning(true);
     setErrorMsg(null);
+    setDesignResult(null);
     try {
-      const saved = await saveLocalVoiceBridge({
-        name: voiceName.trim() || (isZh ? "我的声音" : "My Voice"),
-        locale: scriptLang === "zh" ? "zh-CN" : "en-US",
-        refText: refText.trim(),
-        audioBase64: capturedWav.base64,
-        audioExt: capturedWav.ext,
-        durationSecs: capturedWav.durationSecs,
+      const res = await designCloudVoiceBridge({
+        name: designName.trim() || (isZh ? "定制音色" : "Designed Voice"),
+        prompt: designPrompt.trim(),
+        previewText: designPreviewText.trim(),
+      });
+      setDesignResult({
+        shortName: res.shortName,
+        displayName: res.displayName,
+        previewAudioUrl: res.previewAudioUrl,
       });
       await onVoicesChanged();
-      if (onSelectVoice) {
-        onSelectVoice(`${LOCAL_VOICE_PREFIX}${saved.id}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDesigning(false);
+    }
+  };
+
+  const handleSaveProfile = async () => {
+    if (!capturedWav || cloneTargets.length === 0) return;
+    setSaving(true);
+    setErrorMsg(null);
+    setCloneBatchResults([]);
+    const cleanName = voiceName.trim() || (isZh ? "我的声音" : "My Voice");
+    const results: Array<{ target: CloneTargetId; ok: boolean; detail: string }> = [];
+    let firstSelectedVoice: string | null = null;
+
+    for (const target of cloneTargets) {
+      try {
+        if (target === "local") {
+          const saved = await saveLocalVoiceBridge({
+            name: cleanName,
+            locale: scriptLang === "zh" ? "zh-CN" : "en-US",
+            refText: refText.trim(),
+            audioBase64: capturedWav.base64,
+            audioExt: capturedWav.ext,
+            durationSecs: capturedWav.durationSecs,
+          });
+          const shortName = `${LOCAL_VOICE_PREFIX}${saved.id}`;
+          if (!firstSelectedVoice) firstSelectedVoice = shortName;
+          results.push({
+            target,
+            ok: true,
+            detail: isZh ? "已保存本地干声档案" : "Saved local profile",
+          });
+        } else {
+          const cloned = await cloneCloudVoiceBridge({
+            provider: target as CloudProviderId,
+            name: cleanName,
+            audioBase64: capturedWav.base64,
+            audioExt: capturedWav.ext,
+          });
+          if (!firstSelectedVoice) firstSelectedVoice = cloned.shortName;
+          results.push({
+            target,
+            ok: true,
+            detail: `${cloned.shortName}`,
+          });
+        }
+      } catch (err) {
+        results.push({
+          target,
+          ok: false,
+          detail: err instanceof Error ? err.message : String(err),
+        });
       }
+    }
+
+    setCloneBatchResults(results);
+    const anyOk = results.some((r) => r.ok);
+    const allOk = results.every((r) => r.ok);
+    if (anyOk) {
+      await onVoicesChanged();
+      if (firstSelectedVoice && onSelectVoice) {
+        onSelectVoice(firstSelectedVoice);
+      }
+    }
+    if (allOk) {
       setStep(1);
       setCapturedWav(null);
-    } catch (err) {
-      setErrorMsg(String(err));
-    } finally {
-      setSaving(false);
+      setCloneBatchResults([]);
     }
+    setSaving(false);
   };
 
   const handlePlaySavedVoice = async (profile: LocalVoiceProfile) => {
@@ -393,12 +545,12 @@ export function RecordMyVoiceModal({
         >
           <div>
             <h2 className="text-base font-semibold text-[var(--text-primary)]">
-              {isZh ? "录制我的音色" : "Record My Voice"}
+              {isZh ? "录制 / 克隆我的音色" : "Record & Clone My Voice"}
             </h2>
             <p className="mt-0.5 text-xs text-[var(--text-muted)]">
               {isZh
-                ? "只需 10 秒干声，即可在本地离线复刻你的专属音色"
-                : "Record 10 seconds of clean speech to clone your personal voice offline"}
+                ? "只需 10 秒干声，支持本地离线复刻，或一键克隆到 ElevenLabs / MiniMax / Fish Audio / fal.ai"
+                : "Record 10 seconds of clean speech to clone offline or directly to ElevenLabs, MiniMax, Fish Audio, or fal.ai"}
             </p>
           </div>
           <button
@@ -411,7 +563,48 @@ export function RecordMyVoiceModal({
           </button>
         </div>
 
-        {/* 3-Step Indicator */}
+        {/* Mode Switcher: Record & Clone vs Text-to-Voice Design */}
+        <div
+          className="flex items-center gap-2 border-b px-6 py-2.5"
+          style={{
+            borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--bg-sidebar)",
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setModalMode("clone");
+              setErrorMsg(null);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+              modalMode === "clone"
+                ? "bg-teal-600 text-white shadow-sm"
+                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <Mic className="h-3.5 w-3.5" />
+            <span>{isZh ? "录制 / 克隆声音" : "Record & Clone"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setModalMode("design");
+              setErrorMsg(null);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+              modalMode === "design"
+                ? "bg-teal-600 text-white shadow-sm"
+                : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>{isZh ? "文字捏声音 (Voice Design)" : "Voice Design"}</span>
+          </button>
+        </div>
+
+        {/* 3-Step Indicator (Clone mode only) */}
+        {modalMode === "clone" && (
         <div
           className="flex items-center justify-between border-b px-6 py-3 text-xs"
           style={{
@@ -457,9 +650,10 @@ export function RecordMyVoiceModal({
             </div>
           ))}
         </div>
+        )}
 
         {/* Body */}
-        <div className="p-6 space-y-5">
+        <div className="overflow-y-auto p-6 space-y-5">
           {errorMsg && (
             <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-400">
               <span className="flex-1 break-all">{errorMsg}</span>
@@ -476,7 +670,130 @@ export function RecordMyVoiceModal({
             </div>
           )}
 
-          {step === 1 && (
+          {modalMode === "design" && (
+            <div className="space-y-4">
+              {!isCloudTargetReady("fal") && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-300">
+                  <span>
+                    {isZh
+                      ? "文字捏声音基于 fal.ai (minimax/voice-design)，请先启用并填入 FAL_KEY。"
+                      : "Voice Design runs on fal.ai (minimax/voice-design). Enable fal.ai with your FAL_KEY first."}
+                  </span>
+                  {onOpenCloudSettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenCloudSettings();
+                      }}
+                      className="shrink-0 rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/30"
+                    >
+                      {isZh ? "去配置 fal.ai →" : "Configure fal.ai →"}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  {isZh ? "灵感预设：" : "Presets:"}
+                </span>
+                {[
+                  {
+                    nameZh: "深夜电台女主播",
+                    nameEn: "Late-Night Host",
+                    promptZh: "温暖磁性的 28 岁电台女主播，语速舒缓自然，带柔和呼吸感与治愈情绪，咬字清晰。",
+                    promptEn: "Warm velvety 28-year-old female late-night radio host, calm pacing, gentle breathing.",
+                  },
+                  {
+                    nameZh: "纪录片磁性男旁白",
+                    nameEn: "Documentary Narrator",
+                    promptZh: "低沉厚重的 40 岁纪录片男旁白，沉稳有力量感，停顿克制，适合人文科普与历史解说。",
+                    promptEn: "Deep resonant 40-year-old male documentary narrator, authoritative, measured pacing.",
+                  },
+                  {
+                    nameZh: "元气二次元少女",
+                    nameEn: "Energetic Anime Girl",
+                    promptZh: "清脆活泼的 18 岁少女音，语调轻快上扬，充满元气与俏皮感。",
+                    promptEn: "Bright energetic 18-year-old female voice, upbeat lively cadence, playful tone.",
+                  },
+                ].map((preset, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setDesignName(isZh ? preset.nameZh : preset.nameEn);
+                      setDesignPrompt(isZh ? preset.promptZh : preset.promptEn);
+                    }}
+                    className="rounded-md border border-[var(--border-ctrl)] bg-[var(--bg-ctrl)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    {isZh ? preset.nameZh : preset.nameEn}
+                  </button>
+                ))}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-primary)]">
+                  {isZh ? "音色名称" : "Voice Name"}
+                </label>
+                <input
+                  type="text"
+                  value={designName}
+                  onChange={(e) => setDesignName(e.target.value)}
+                  className="w-full rounded-xl border border-[var(--border-ctrl)] bg-[var(--bg-ctrl)] px-3.5 py-2 text-xs text-[var(--text-primary)] focus:border-teal-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-primary)]">
+                  {isZh ? "声音人设描述（年龄、性别、音色质感、语速情绪）" : "Voice Persona Prompt"}
+                </label>
+                <textarea
+                  rows={3}
+                  value={designPrompt}
+                  onChange={(e) => setDesignPrompt(e.target.value)}
+                  className="w-full rounded-xl border border-[var(--border-ctrl)] bg-[var(--bg-ctrl)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-teal-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-[var(--text-primary)]">
+                  {isZh ? "试听文案" : "Preview Text"}
+                </label>
+                <input
+                  type="text"
+                  value={designPreviewText}
+                  onChange={(e) => setDesignPreviewText(e.target.value)}
+                  className="w-full rounded-xl border border-[var(--border-ctrl)] bg-[var(--bg-ctrl)] px-3.5 py-2 text-xs text-[var(--text-primary)] focus:border-teal-500 focus:outline-none"
+                />
+              </div>
+
+              {designResult && (
+                <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-emerald-300">
+                      ✓ {isZh ? `已生成并保存至云端音色库：${designResult.displayName}` : `Created & saved: ${designResult.displayName}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectVoice?.(designResult.shortName);
+                        onClose();
+                      }}
+                      className="rounded-lg bg-teal-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-teal-500"
+                    >
+                      {isZh ? "立即使用" : "Use Now"}
+                    </button>
+                  </div>
+                  {designResult.previewAudioUrl && (
+                    <audio src={designResult.previewAudioUrl} controls className="h-9 w-full" />
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {modalMode === "clone" && step === 1 && (
             <>
               {/* Reference Script Box */}
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-article)] p-4 space-y-2">
@@ -612,7 +929,7 @@ export function RecordMyVoiceModal({
             </>
           )}
 
-          {step === 2 && capturedWav && (
+          {modalMode === "clone" && step === 2 && capturedWav && (
             <div className="space-y-4">
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-article)] p-4 space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
@@ -646,7 +963,7 @@ export function RecordMyVoiceModal({
             </div>
           )}
 
-          {step === 3 && (
+          {modalMode === "clone" && step === 3 && (
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-[var(--text-primary)]">
@@ -661,23 +978,204 @@ export function RecordMyVoiceModal({
                 />
               </div>
 
-              <div className="rounded-xl border border-teal-500/30 bg-teal-500/5 p-3.5 text-xs text-[var(--text-secondary)] leading-relaxed">
-                {isZh
-                  ? "音色档案只保存标准化干声与参考文本，与具体模型解耦。内置 F5-TTS 当前仅支持中文与英文朗读；日/韩等其他语种段落可在编辑器里混排微软 Edge 音色。"
-                  : "Your voice profile stores only the normalized reference sample + transcript. Built-in F5-TTS currently supports Chinese & English only; mix with Microsoft Edge voices for Japanese, Korean, or other languages."}
-                {onOpenLocalSettings && (
+              {/* Clone Target Engine Selector (Multi-Select: Local Offline + Cloud BYOK) */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-[var(--text-primary)]">
+                    {isZh
+                      ? `克隆目标引擎（支持多选，已选 ${cloneTargets.length} 个）`
+                      : `Clone Target Engines (Multi-select · ${cloneTargets.length} selected)`}
+                  </label>
+                  {onOpenCloudSettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenCloudSettings();
+                      }}
+                      className="text-[11px] text-sky-400 hover:underline"
+                    >
+                      {isZh ? "管理云端 API Key →" : "Manage Cloud Keys →"}
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {/* Local Offline Option */}
                   <button
                     type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenLocalSettings();
-                    }}
-                    className="ml-1.5 text-teal-400 underline"
+                    onClick={() => toggleCloneTarget("local")}
+                    className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition sm:col-span-2 ${
+                      cloneTargets.includes("local")
+                        ? "border-teal-500 bg-teal-500/10"
+                        : "border-[var(--border-ctrl)] bg-[var(--bg-ctrl)] hover:bg-[var(--bg-hover)]"
+                    }`}
                   >
-                    {isZh ? "管理本地模型引擎 →" : "Manage local engine →"}
+                    <span
+                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] font-bold ${
+                        cloneTargets.includes("local")
+                          ? "border-teal-500 bg-teal-500 text-white"
+                          : "border-slate-500/60"
+                      }`}
+                    >
+                      {cloneTargets.includes("local") ? "✓" : ""}
+                    </span>
+                    <Cpu className="mt-0.5 h-4 w-4 shrink-0 text-indigo-400" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-[var(--text-primary)]">
+                          {isZh ? "本地离线克隆（F5-TTS / Qwen3-TTS）" : "Local Offline Clone (F5-TTS / Qwen3-TTS)"}
+                        </span>
+                        <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-indigo-400">
+                          {isZh ? "免费 · 离线" : "Free · Offline"}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                        {isZh
+                          ? "仅保存本地干声档案与参考文本，零网络上传、零费用。"
+                          : "Stores reference sample locally with zero cloud upload or API cost."}
+                      </p>
+                    </div>
                   </button>
-                )}
+
+                  {/* Cloud BYOK Cloning Targets */}
+                  {(
+                    [
+                      {
+                        id: "elevenlabs" as const,
+                        label: "ElevenLabs",
+                        badge: "11Labs",
+                        badgeCls: "bg-violet-500/15 text-violet-400",
+                        descZh: "即时克隆 (IVC)，英文与多语种极强（需 Starter+）",
+                        descEn: "Instant Voice Clone (Starter+ plan required)",
+                      },
+                      {
+                        id: "minimax" as const,
+                        label: "MiniMax Speech",
+                        badge: "MiniMax",
+                        badgeCls: "bg-rose-500/15 text-rose-400",
+                        descZh: "中文音色复刻还原度极高，直连生成专属 voice_id",
+                        descEn: "High-fidelity Chinese & bilingual voice clone",
+                      },
+                      {
+                        id: "fish" as const,
+                        label: "Fish Audio",
+                        badge: "Fish",
+                        badgeCls: "bg-cyan-500/15 text-cyan-400",
+                        descZh: "创建私有克隆模型，支持叠加 [sigh]/[whispering] 情绪",
+                        descEn: "Private cloned model with inline emotion tags",
+                      },
+                      {
+                        id: "fal" as const,
+                        label: "fal.ai (MiniMax Clone)",
+                        badge: "fal.ai",
+                        badgeCls: "bg-sky-500/15 text-sky-400",
+                        descZh: "单 FAL_KEY 调用 fal-ai/minimax/voice-clone",
+                        descEn: "Single FAL_KEY via fal-ai/minimax/voice-clone",
+                      },
+                    ] as const
+                  ).map((item) => {
+                    const ready = isCloudTargetReady(item.id);
+                    const selected = cloneTargets.includes(item.id);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={!ready}
+                        onClick={() => ready && toggleCloneTarget(item.id)}
+                        className={`flex items-start gap-2 rounded-xl border p-2.5 text-left transition ${
+                          selected
+                            ? "border-teal-500 bg-teal-500/10"
+                            : ready
+                              ? "border-[var(--border-ctrl)] bg-[var(--bg-ctrl)] hover:bg-[var(--bg-hover)]"
+                              : "cursor-not-allowed border-[var(--border-subtle)] bg-[var(--bg-ctrl)]/50 opacity-55"
+                        }`}
+                      >
+                        <span
+                          className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[9px] font-bold ${
+                            selected
+                              ? "border-teal-500 bg-teal-500 text-white"
+                              : "border-slate-500/60"
+                          }`}
+                        >
+                          {selected ? "✓" : ""}
+                        </span>
+                        <Cloud className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                              {item.label}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                                ready
+                                  ? item.badgeCls
+                                  : "bg-slate-500/15 text-slate-400"
+                              }`}
+                            >
+                              {ready
+                                ? isZh
+                                  ? "已连接"
+                                  : "Ready"
+                                : isZh
+                                  ? "未连接"
+                                  : "Not connected"}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[10px] leading-snug text-[var(--text-muted)]">
+                            {isZh ? item.descZh : item.descEn}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
+
+              {cloneBatchResults.length > 0 && (
+                <div className="space-y-1 rounded-xl border border-[var(--border-ctrl)] bg-[var(--bg-ctrl)] p-3 text-[11px]">
+                  {cloneBatchResults.map((r) => (
+                    <div
+                      key={r.target}
+                      className={`flex items-start gap-1.5 ${
+                        r.ok ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      <span className="shrink-0 font-bold">{r.ok ? "✓" : "✗"}</span>
+                      <span className="font-medium shrink-0">
+                        {targetDisplayName(r.target)}:
+                      </span>
+                      <span className="break-all opacity-90">{r.detail}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {cloneTargets.every((t) => t === "local") ? (
+                <div className="rounded-xl border border-teal-500/30 bg-teal-500/5 p-3 text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                  {isZh
+                    ? "本地离线档案与具体模型解耦，内置 F5-TTS 支持中文与英文朗读。"
+                    : "Local voice profiles store the normalized sample + transcript for offline F5-TTS / Qwen3-TTS."}
+                  {onOpenLocalSettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenLocalSettings();
+                      }}
+                      className="ml-1.5 text-teal-400 underline"
+                    >
+                      {isZh ? "管理本地模型引擎 →" : "Manage local engine →"}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-sky-500/30 bg-sky-500/5 p-3 text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                  {isZh
+                    ? "一次录音即可同步克隆到全部勾选的引擎；云端返回的专属音色 ID 会自动写入配置并立即出现在「云端」下拉框。"
+                    : "Your single recording will be cloned to every checked target automatically, and returned cloud Voice IDs will appear immediately in your Cloud voice picker."}
+                </div>
+              )}
             </div>
           )}
 
@@ -746,7 +1244,7 @@ export function RecordMyVoiceModal({
           }}
         >
           <div>
-            {step > 1 && (
+            {modalMode === "clone" && step > 1 && (
               <button
                 type="button"
                 onClick={() => setStep((s) => (s === 3 ? 2 : 1))}
@@ -764,7 +1262,22 @@ export function RecordMyVoiceModal({
             >
               {isZh ? "取消" : "Cancel"}
             </button>
-            {step === 2 && (
+            {modalMode === "design" && (
+              <button
+                type="button"
+                disabled={designing || !designPrompt.trim() || !isCloudTargetReady("fal")}
+                onClick={() => void handleDesignVoice()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-teal-500 disabled:opacity-50"
+              >
+                {designing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                <span>{isZh ? "生成定制声音并保存" : "Design & Save Voice"}</span>
+              </button>
+            )}
+            {modalMode === "clone" && step === 2 && (
               <button
                 type="button"
                 disabled={!refText.trim()}
@@ -774,15 +1287,21 @@ export function RecordMyVoiceModal({
                 {isZh ? "下一步：命名并保存" : "Next: Name & Save"}
               </button>
             )}
-            {step === 3 && (
+            {modalMode === "clone" && step === 3 && (
               <button
                 type="button"
-                disabled={saving || !voiceName.trim()}
+                disabled={saving || !voiceName.trim() || cloneTargets.length === 0}
                 onClick={() => void handleSaveProfile()}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-teal-500 disabled:opacity-50"
               >
                 {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {isZh ? "保存我的音色" : "Save My Voice"}
+                {cloneTargets.length > 1
+                  ? isZh
+                    ? `一键克隆到 ${cloneTargets.length} 个引擎`
+                    : `Clone to ${cloneTargets.length} Engines`
+                  : isZh
+                    ? "保存我的音色"
+                    : "Save My Voice"}
               </button>
             )}
           </div>

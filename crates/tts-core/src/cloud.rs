@@ -197,6 +197,8 @@ pub struct MiniMaxTtsConfig {
     pub base_url: String,
     #[serde(default = "default_minimax_model")]
     pub model: String,
+    #[serde(default)]
+    pub custom_voices: Vec<CustomCloudVoiceEntry>,
 }
 
 fn default_minimax_base_url() -> String {
@@ -215,6 +217,7 @@ impl Default for MiniMaxTtsConfig {
             group_id: String::new(),
             base_url: default_minimax_base_url(),
             model: default_minimax_model(),
+            custom_voices: Vec::new(),
         }
     }
 }
@@ -551,6 +554,456 @@ pub struct CloudProviderTestResult {
     pub latency_ms: u64,
     pub bytes: usize,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudCloneResult {
+    pub provider: String,
+    pub voice_id: String,
+    pub short_name: String,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudVoiceDesignResult {
+    pub provider: String,
+    pub voice_id: String,
+    pub short_name: String,
+    pub display_name: String,
+    pub preview_audio_url: String,
+}
+
+/// Design a brand-new synthetic voice from a natural-language persona description
+/// via fal.ai (`fal-ai/minimax/voice-design`), register it in `config.fal.custom_voices`,
+/// and return the preview MP3 URL + registered `fal:minimax-hd:<custom_voice_id>`.
+pub async fn design_cloud_voice(
+    config: &mut CloudTtsConfig,
+    name: &str,
+    prompt: &str,
+    preview_text: &str,
+) -> Result<CloudVoiceDesignResult> {
+    let api_key = config.fal.api_key.trim().to_string();
+    if !config.fal.enabled || api_key.is_empty() {
+        return Err(TtsError::InvalidRequest(
+            "Voice Design requires fal.ai to be enabled with a valid FAL_KEY in Settings -> Cloud TTS."
+                .to_string(),
+        ));
+    }
+    let clean_prompt = prompt.trim();
+    if clean_prompt.is_empty() {
+        return Err(TtsError::InvalidRequest(
+            "Please enter a voice persona description.".to_string(),
+        ));
+    }
+    let clean_preview = if preview_text.trim().is_empty() {
+        "你好，这是由文字描述生成的专属定制声音，很高兴见到你。"
+    } else {
+        preview_text.trim()
+    };
+    let clean_name = if name.trim().is_empty() {
+        "Designed Voice"
+    } else {
+        name.trim()
+    };
+
+    let http = build_http_client();
+    let resp = http
+        .post("https://fal.run/fal-ai/minimax/voice-design")
+        .header("Authorization", format!("Key {api_key}"))
+        .header("Content-Type", "application/json")
+        .json(&json!({
+            "prompt": clean_prompt,
+            "preview_text": clean_preview
+        }))
+        .send()
+        .await
+        .map_err(TtsError::Http)?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let detail = resp.text().await.unwrap_or_default();
+        return Err(TtsError::InvalidRequest(format!(
+            "fal.ai Voice Design failed (HTTP {status}): {detail}"
+        )));
+    }
+
+    let json_val: serde_json::Value = resp.json().await.map_err(TtsError::Http)?;
+    let custom_id = json_val
+        .get("custom_voice_id")
+        .or_else(|| json_val.get("voice_id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            TtsError::InvalidRequest(format!(
+                "fal.ai Voice Design did not return custom_voice_id: {json_val}"
+            ))
+        })?
+        .to_string();
+
+    let preview_audio_url = json_val
+        .get("audio")
+        .and_then(|a| a.get("url"))
+        .and_then(|u| u.as_str())
+        .unwrap_or_default()
+        .to_string();
+
+    let fal_voice_spec = format!("minimax-hd:{custom_id}");
+    if !config
+        .fal
+        .custom_voices
+        .iter()
+        .any(|v| v.voice_id.trim() == fal_voice_spec)
+    {
+        config.fal.custom_voices.push(CustomCloudVoiceEntry {
+            name: clean_name.to_string(),
+            voice_id: fal_voice_spec.clone(),
+        });
+    }
+
+    Ok(CloudVoiceDesignResult {
+        provider: "fal".to_string(),
+        short_name: format!("fal:{fal_voice_spec}"),
+        voice_id: fal_voice_spec,
+        display_name: format!("fal · {clean_name}"),
+        preview_audio_url,
+    })
+}
+
+/// Clone a recorded or uploaded voice sample directly to an enabled BYOK cloud provider
+/// (ElevenLabs, MiniMax, Fish Audio, or fal.ai MiniMax Voice Clone) and register the
+/// resulting voice ID into `config` so it appears immediately in the Voice Picker.
+pub async fn clone_cloud_voice(
+    config: &mut CloudTtsConfig,
+    provider: CloudProvider,
+    name: &str,
+    audio_bytes: &[u8],
+    audio_ext: &str,
+) -> Result<CloudCloneResult> {
+    if audio_bytes.is_empty() {
+        return Err(TtsError::InvalidRequest("Empty reference audio sample.".to_string()));
+    }
+    let clean_name = if name.trim().is_empty() {
+        "My Cloned Voice"
+    } else {
+        name.trim()
+    };
+    let ext = match audio_ext.trim().to_ascii_lowercase().as_str() {
+        "mp3" => "mp3",
+        "m4a" => "m4a",
+        _ => "wav",
+    };
+    let mime = match ext {
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        _ => "audio/wav",
+    };
+    let filename = format!("sample.{ext}");
+    let http = build_http_client();
+
+    match provider {
+        CloudProvider::ElevenLabs => {
+            let api_key = config.elevenlabs.api_key.trim().to_string();
+            if !config.elevenlabs.enabled || api_key.is_empty() {
+                return Err(TtsError::InvalidRequest(
+                    "ElevenLabs is not enabled or missing API key in Settings -> Cloud TTS.".to_string(),
+                ));
+            }
+            let base = if config.elevenlabs.base_url.trim().is_empty() {
+                default_elevenlabs_base_url()
+            } else {
+                config.elevenlabs.base_url.trim().trim_end_matches('/').to_string()
+            };
+            let url = format!("{base}/v1/voices/add");
+            let file_part = reqwest::multipart::Part::bytes(audio_bytes.to_vec())
+                .file_name(filename)
+                .mime_str(mime)
+                .map_err(|e| TtsError::InvalidRequest(format!("Invalid audio mime: {e}")))?;
+            let form = reqwest::multipart::Form::new()
+                .text("name", clean_name.to_string())
+                .text("remove_background_noise", "true")
+                .part("files", file_part);
+
+            let resp = http
+                .post(&url)
+                .header("xi-api-key", api_key)
+                .multipart(form)
+                .send()
+                .await
+                .map_err(TtsError::Http)?;
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let detail = resp.text().await.unwrap_or_default();
+                return Err(TtsError::InvalidRequest(format!(
+                    "ElevenLabs voice clone failed (HTTP {status}): {detail}"
+                )));
+            }
+            let json_val: serde_json::Value = resp.json().await.map_err(TtsError::Http)?;
+            let voice_id = json_val
+                .get("voice_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    TtsError::InvalidRequest(format!(
+                        "ElevenLabs did not return a voice_id: {json_val}"
+                    ))
+                })?
+                .to_string();
+
+            config.elevenlabs.custom_voices.push(CustomCloudVoiceEntry {
+                name: clean_name.to_string(),
+                voice_id: voice_id.clone(),
+            });
+            Ok(CloudCloneResult {
+                provider: "elevenlabs".to_string(),
+                short_name: format!("elevenlabs:{voice_id}"),
+                voice_id,
+                display_name: format!("ElevenLabs {clean_name}"),
+            })
+        }
+        CloudProvider::MiniMax => {
+            let api_key = config.minimax.api_key.trim().to_string();
+            if !config.minimax.enabled || api_key.is_empty() {
+                return Err(TtsError::InvalidRequest(
+                    "MiniMax is not enabled or missing API key in Settings -> Cloud TTS.".to_string(),
+                ));
+            }
+            let base = if config.minimax.base_url.trim().is_empty() {
+                default_minimax_base_url()
+            } else {
+                config.minimax.base_url.trim().trim_end_matches('/').to_string()
+            };
+            let group_id = config.minimax.group_id.trim().to_string();
+            let upload_url = if group_id.is_empty() {
+                format!("{base}/files/upload")
+            } else {
+                format!("{base}/files/upload?GroupId={group_id}")
+            };
+
+            let file_part = reqwest::multipart::Part::bytes(audio_bytes.to_vec())
+                .file_name(filename)
+                .mime_str(mime)
+                .map_err(|e| TtsError::InvalidRequest(format!("Invalid audio mime: {e}")))?;
+            let form = reqwest::multipart::Form::new()
+                .text("purpose", "voice_clone")
+                .part("file", file_part);
+
+            let up_resp = http
+                .post(&upload_url)
+                .bearer_auth(&api_key)
+                .multipart(form)
+                .send()
+                .await
+                .map_err(TtsError::Http)?;
+            if !up_resp.status().is_success() {
+                let status = up_resp.status();
+                let detail = up_resp.text().await.unwrap_or_default();
+                return Err(TtsError::InvalidRequest(format!(
+                    "MiniMax file upload failed (HTTP {status}): {detail}"
+                )));
+            }
+            let up_json: serde_json::Value = up_resp.json().await.map_err(TtsError::Http)?;
+            if let Some(code) = up_json
+                .get("base_resp")
+                .and_then(|b| b.get("status_code"))
+                .and_then(|c| c.as_i64())
+            {
+                if code != 0 {
+                    let msg = up_json
+                        .get("base_resp")
+                        .and_then(|b| b.get("status_msg"))
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("MiniMax file upload error");
+                    return Err(TtsError::InvalidRequest(format!(
+                        "MiniMax file upload error ({code}): {msg}"
+                    )));
+                }
+            }
+            let file_id = up_json
+                .get("file")
+                .and_then(|f| f.get("file_id"))
+                .cloned()
+                .ok_or_else(|| {
+                    TtsError::InvalidRequest(format!(
+                        "MiniMax upload did not return file.file_id: {up_json}"
+                    ))
+                })?;
+
+            let short_hex: String = Uuid::new_v4().simple().to_string().chars().take(12).collect();
+            let custom_voice_id = format!("vf_{short_hex}");
+            let clone_url = if group_id.is_empty() {
+                format!("{base}/voice_clone")
+            } else {
+                format!("{base}/voice_clone?GroupId={group_id}")
+            };
+            let clone_resp = http
+                .post(&clone_url)
+                .bearer_auth(&api_key)
+                .json(&json!({
+                    "file_id": file_id,
+                    "voice_id": custom_voice_id
+                }))
+                .send()
+                .await
+                .map_err(TtsError::Http)?;
+            if !clone_resp.status().is_success() {
+                let status = clone_resp.status();
+                let detail = clone_resp.text().await.unwrap_or_default();
+                return Err(TtsError::InvalidRequest(format!(
+                    "MiniMax voice_clone failed (HTTP {status}): {detail}"
+                )));
+            }
+            let clone_json: serde_json::Value = clone_resp.json().await.map_err(TtsError::Http)?;
+            if let Some(code) = clone_json
+                .get("base_resp")
+                .and_then(|b| b.get("status_code"))
+                .and_then(|c| c.as_i64())
+            {
+                if code != 0 {
+                    let msg = clone_json
+                        .get("base_resp")
+                        .and_then(|b| b.get("status_msg"))
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("MiniMax voice_clone error");
+                    return Err(TtsError::InvalidRequest(format!(
+                        "MiniMax voice_clone error ({code}): {msg}"
+                    )));
+                }
+            }
+
+            config.minimax.custom_voices.push(CustomCloudVoiceEntry {
+                name: clean_name.to_string(),
+                voice_id: custom_voice_id.clone(),
+            });
+            Ok(CloudCloneResult {
+                provider: "minimax".to_string(),
+                short_name: format!("minimax:{custom_voice_id}"),
+                voice_id: custom_voice_id,
+                display_name: format!("MiniMax {clean_name}"),
+            })
+        }
+        CloudProvider::FishAudio => {
+            let api_key = config.fish.api_key.trim().to_string();
+            if !config.fish.enabled || api_key.is_empty() {
+                return Err(TtsError::InvalidRequest(
+                    "Fish Audio is not enabled or missing API key in Settings -> Cloud TTS.".to_string(),
+                ));
+            }
+            let base = if config.fish.base_url.trim().is_empty() {
+                default_fish_base_url()
+            } else {
+                config.fish.base_url.trim().trim_end_matches('/').to_string()
+            };
+            let url = format!("{base}/model");
+            let file_part = reqwest::multipart::Part::bytes(audio_bytes.to_vec())
+                .file_name(filename)
+                .mime_str(mime)
+                .map_err(|e| TtsError::InvalidRequest(format!("Invalid audio mime: {e}")))?;
+            let form = reqwest::multipart::Form::new()
+                .text("type", "tts")
+                .text("title", clean_name.to_string())
+                .text("train_mode", "fast")
+                .text("visibility", "private")
+                .part("voices", file_part);
+
+            let resp = http
+                .post(&url)
+                .bearer_auth(api_key)
+                .multipart(form)
+                .send()
+                .await
+                .map_err(TtsError::Http)?;
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let detail = resp.text().await.unwrap_or_default();
+                return Err(TtsError::InvalidRequest(format!(
+                    "Fish Audio voice clone failed (HTTP {status}): {detail}"
+                )));
+            }
+            let json_val: serde_json::Value = resp.json().await.map_err(TtsError::Http)?;
+            let ref_id = json_val
+                .get("_id")
+                .or_else(|| json_val.get("id"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    TtsError::InvalidRequest(format!(
+                        "Fish Audio did not return a model id: {json_val}"
+                    ))
+                })?
+                .to_string();
+
+            config.fish.custom_voices.push(FishAudioVoiceEntry {
+                name: clean_name.to_string(),
+                reference_id: ref_id.clone(),
+            });
+            Ok(CloudCloneResult {
+                provider: "fish".to_string(),
+                short_name: format!("fish:{ref_id}"),
+                voice_id: ref_id,
+                display_name: format!("Fish {clean_name}"),
+            })
+        }
+        CloudProvider::Fal => {
+            let api_key = config.fal.api_key.trim().to_string();
+            if !config.fal.enabled || api_key.is_empty() {
+                return Err(TtsError::InvalidRequest(
+                    "fal.ai is not enabled or missing FAL_KEY in Settings -> Cloud TTS.".to_string(),
+                ));
+            }
+            let data_uri = format!("data:{mime};base64,{}", BASE64.encode(audio_bytes));
+            let resp = http
+                .post("https://fal.run/fal-ai/minimax/voice-clone")
+                .header("Authorization", format!("Key {api_key}"))
+                .header("Content-Type", "application/json")
+                .json(&json!({
+                    "audio_url": data_uri
+                }))
+                .send()
+                .await
+                .map_err(TtsError::Http)?;
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let detail = resp.text().await.unwrap_or_default();
+                return Err(TtsError::InvalidRequest(format!(
+                    "fal.ai voice clone failed (HTTP {status}): {detail}"
+                )));
+            }
+            let json_val: serde_json::Value = resp.json().await.map_err(TtsError::Http)?;
+            let custom_id = json_val
+                .get("custom_voice_id")
+                .or_else(|| json_val.get("voice_id"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    TtsError::InvalidRequest(format!(
+                        "fal.ai voice clone did not return custom_voice_id: {json_val}"
+                    ))
+                })?
+                .to_string();
+
+            let fal_voice_spec = format!("minimax-hd:{custom_id}");
+            config.fal.custom_voices.push(CustomCloudVoiceEntry {
+                name: clean_name.to_string(),
+                voice_id: fal_voice_spec.clone(),
+            });
+            Ok(CloudCloneResult {
+                provider: "fal".to_string(),
+                short_name: format!("fal:{fal_voice_spec}"),
+                voice_id: fal_voice_spec,
+                display_name: format!("fal · {clean_name}"),
+            })
+        }
+        other => Err(TtsError::InvalidRequest(format!(
+            "Cloud voice cloning is not supported for provider '{}'. Use ElevenLabs, MiniMax, Fish Audio, or fal.ai.",
+            other.as_str()
+        ))),
+    }
 }
 
 fn build_http_client() -> Client {
@@ -1790,7 +2243,8 @@ impl FalTtsEngine {
 
     /// Resolve `(model_path, voice_id)` from `fal:<model_key>:<voice_id>` or `fal:<voice_id>`.
     fn resolve_model_and_voice(&self, raw: &str) -> (String, String) {
-        if let Some((prefix, voice)) = raw.split_once(':') {
+        let cleaned = raw.trim().strip_prefix("fal:").unwrap_or(raw.trim()).trim();
+        if let Some((prefix, voice)) = cleaned.split_once(':') {
             let model_path = match prefix.trim() {
                 "seed-tts-v3" => "bytedance/seed-tts/v3".to_string(),
                 "minimax-hd" => "fal-ai/minimax/speech-02-hd".to_string(),
@@ -1806,7 +2260,7 @@ impl FalTtsEngine {
         } else {
             self.config.default_model.trim().trim_start_matches('/').to_string()
         };
-        (default_model, raw.trim().to_string())
+        (default_model, cleaned.to_string())
     }
 
     async fn synthesize_chunk(
@@ -2261,7 +2715,12 @@ pub fn cloud_voices_for_config(config: &CloudTtsConfig) -> Vec<VoiceInfo> {
         }
 
         for entry in &config.fal.custom_voices {
-            let vid = entry.voice_id.trim();
+            let vid = entry
+                .voice_id
+                .trim()
+                .strip_prefix("fal:")
+                .unwrap_or(entry.voice_id.trim())
+                .trim();
             if vid.is_empty() {
                 continue;
             }
@@ -2453,6 +2912,24 @@ pub fn cloud_voices_for_config(config: &CloudTtsConfig) -> Vec<VoiceInfo> {
                 "Cloud:MiniMax",
             ));
         }
+        for entry in &config.minimax.custom_voices {
+            let vid = entry.voice_id.trim();
+            if vid.is_empty() {
+                continue;
+            }
+            let display = if entry.name.trim().is_empty() {
+                format!("MiniMax {vid}")
+            } else {
+                format!("MiniMax {}", entry.name.trim())
+            };
+            out.push(make_cloud_voice(
+                &format!("minimax:{vid}"),
+                &display,
+                "Neutral",
+                "multilingual",
+                "Cloud:MiniMax",
+            ));
+        }
     }
 
     if config.azure.enabled && !config.azure.api_key.trim().is_empty() {
@@ -2609,5 +3086,220 @@ mod tests {
         assert_eq!(parse_pitch_semitones("+10Hz"), 2);
         assert_eq!(parse_pitch_semitones("-15Hz"), -3);
         assert_eq!(parse_pitch_semitones("+999Hz"), 12);
+    }
+
+    /// Spawn a tiny real HTTP/1.1 mock server on 127.0.0.1 that captures the raw request
+    /// and replies with a caller-supplied status + headers + body.
+    async fn spawn_mock_http(
+        responses: Vec<(&'static str, &'static str, Vec<u8>)>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let mut captured = Vec::new();
+            for (status, content_type, body) in responses {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 65536];
+                let mut total = 0usize;
+                loop {
+                    let n = sock.read(&mut buf[total..]).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    total += n;
+                    let text = String::from_utf8_lossy(&buf[..total]);
+                    if let Some(hdr_end) = text.find("\r\n\r\n") {
+                        let cl = text[..hdr_end]
+                            .lines()
+                            .find_map(|l| {
+                                let (k, v) = l.split_once(':')?;
+                                if k.eq_ignore_ascii_case("content-length") {
+                                    v.trim().parse::<usize>().ok()
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(0);
+                        if total >= hdr_end + 4 + cl {
+                            break;
+                        }
+                    }
+                }
+                captured.push(String::from_utf8_lossy(&buf[..total]).to_string());
+                let header = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                sock.write_all(header.as_bytes()).await.unwrap();
+                sock.write_all(&body).await.unwrap();
+                let _ = sock.shutdown().await;
+            }
+            captured
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[tokio::test]
+    async fn doubao_volcengine_ndjson_wire_protocol_and_headers() {
+        let fake_mp3_1 = b"ID3\x03\x00\x00\x00\x00\x00\x00chunk1";
+        let fake_mp3_2 = b"chunk2_audio_bytes";
+        let ndjson = format!(
+            "{}\n{}\n{}\n",
+            serde_json::json!({ "code": 0, "message": "", "data": BASE64.encode(fake_mp3_1) }),
+            serde_json::json!({ "code": 0, "message": "", "data": BASE64.encode(fake_mp3_2) }),
+            serde_json::json!({ "code": 20000000, "message": "ok" }),
+        );
+        let (base_url, handle) =
+            spawn_mock_http(vec![("200 OK", "application/json", ndjson.into_bytes())]).await;
+
+        let engine = DoubaoTtsEngine::new(DoubaoTtsConfig {
+            enabled: true,
+            mode: "volcengine".to_string(),
+            api_key: "secret-access-token".to_string(),
+            app_id: "app-998877".to_string(),
+            resource_id: "seed-tts-3.0".to_string(),
+            base_url: format!("{base_url}/api/v3/tts/unidirectional"),
+            ..Default::default()
+        });
+
+        let out = engine
+            .synthesize(&SynthesizeRequest {
+                text: "你好世界".to_string(),
+                voice: "doubao:zh_female_wenrouxiaoya_uranus_bigtts".to_string(),
+                rate: "+10%".to_string(),
+                pitch: "+0Hz".to_string(),
+                volume: "+0%".to_string(),
+            })
+            .await
+            .expect("doubao synthesis should succeed");
+
+        let mut expected = Vec::new();
+        expected.extend_from_slice(fake_mp3_1);
+        expected.extend_from_slice(fake_mp3_2);
+        assert_eq!(out.audio_mp3, expected);
+
+        let reqs = handle.await.unwrap();
+        assert_eq!(reqs.len(), 1);
+        let raw = &reqs[0].to_ascii_lowercase();
+        assert!(raw.contains("x-api-app-id: app-998877"), "missing app id header: {}", reqs[0]);
+        assert!(raw.contains("x-api-access-key: secret-access-token"));
+        assert!(raw.contains("x-api-resource-id: seed-tts-3.0"));
+        assert!(reqs[0].contains("zh_female_wenrouxiaoya_uranus_bigtts"));
+    }
+
+    #[tokio::test]
+    async fn elevenlabs_direct_and_multipart_clone_wire_protocol() {
+        let fake_mp3 = b"ID3\x03\x00\x00\x00\x00\x00\x00elevenlabs_mp3_payload".to_vec();
+        let clone_resp = serde_json::json!({ "voice_id": "el_cloned_abc123" })
+            .to_string()
+            .into_bytes();
+        let (base_url, handle) = spawn_mock_http(vec![
+            ("200 OK", "application/json", clone_resp),
+            ("200 OK", "audio/mpeg", fake_mp3.clone()),
+        ])
+        .await;
+
+        let mut cfg = CloudTtsConfig::default();
+        cfg.elevenlabs.enabled = true;
+        cfg.elevenlabs.api_key = "sk_el_test".to_string();
+        cfg.elevenlabs.base_url = base_url;
+
+        let cloned = clone_cloud_voice(
+            &mut cfg,
+            CloudProvider::ElevenLabs,
+            "My Podcast Voice",
+            b"RIFF....WAVEfmt ",
+            "wav",
+        )
+        .await
+        .expect("elevenlabs clone should succeed");
+
+        assert_eq!(cloned.voice_id, "el_cloned_abc123");
+        assert_eq!(cloned.short_name, "elevenlabs:el_cloned_abc123");
+        assert!(cloud_voices_for_config(&cfg)
+            .iter()
+            .any(|v| v.short_name == "elevenlabs:el_cloned_abc123"));
+
+        let out = synthesize_cloud_request(
+            &cfg,
+            &SynthesizeRequest {
+                text: "Hello cloned voice!".to_string(),
+                voice: cloned.short_name,
+                rate: "+0%".to_string(),
+                pitch: "+0Hz".to_string(),
+                volume: "+0%".to_string(),
+            },
+        )
+        .await
+        .expect("elevenlabs synth should succeed");
+        assert_eq!(out.audio_mp3, fake_mp3);
+
+        let reqs = handle.await.unwrap();
+        assert_eq!(reqs.len(), 2);
+        assert!(reqs[0].starts_with("POST /v1/voices/add "));
+        assert!(reqs[0].to_ascii_lowercase().contains("xi-api-key: sk_el_test"));
+        assert!(reqs[0].contains("My Podcast Voice"));
+        assert!(reqs[1].starts_with("POST /v1/text-to-speech/el_cloned_abc123?output_format=mp3_44100_128 "));
+    }
+
+    #[tokio::test]
+    async fn minimax_two_step_clone_and_fish_clone_wire_protocol() {
+        let mm_upload_resp = serde_json::json!({
+            "file": { "file_id": 987654321 },
+            "base_resp": { "status_code": 0, "status_msg": "success" }
+        })
+        .to_string()
+        .into_bytes();
+        let mm_clone_resp = serde_json::json!({
+            "base_resp": { "status_code": 0, "status_msg": "success" }
+        })
+        .to_string()
+        .into_bytes();
+        let fish_clone_resp = serde_json::json!({
+            "_id": "fish_ref_999"
+        })
+        .to_string()
+        .into_bytes();
+
+        let (base_url, handle) = spawn_mock_http(vec![
+            ("200 OK", "application/json", mm_upload_resp),
+            ("200 OK", "application/json", mm_clone_resp),
+            ("200 OK", "application/json", fish_clone_resp),
+        ])
+        .await;
+
+        let mut cfg = CloudTtsConfig::default();
+        cfg.minimax.enabled = true;
+        cfg.minimax.api_key = "mm_key".to_string();
+        cfg.minimax.base_url = format!("{base_url}/v1");
+        cfg.fish.enabled = true;
+        cfg.fish.api_key = "fish_key".to_string();
+        cfg.fish.base_url = base_url;
+
+        let mm_res = clone_cloud_voice(&mut cfg, CloudProvider::MiniMax, "小王克隆", b"RIFFdata", "wav")
+            .await
+            .expect("minimax 2-step clone should succeed");
+        assert!(mm_res.short_name.starts_with("minimax:vf_"));
+        assert!(cloud_voices_for_config(&cfg)
+            .iter()
+            .any(|v| v.short_name == mm_res.short_name));
+
+        let fish_res = clone_cloud_voice(&mut cfg, CloudProvider::FishAudio, "电台克隆", b"RIFFdata", "wav")
+            .await
+            .expect("fish clone should succeed");
+        assert_eq!(fish_res.short_name, "fish:fish_ref_999");
+        assert!(cloud_voices_for_config(&cfg)
+            .iter()
+            .any(|v| v.short_name == "fish:fish_ref_999"));
+
+        let reqs = handle.await.unwrap();
+        assert_eq!(reqs.len(), 3);
+        assert!(reqs[0].starts_with("POST /v1/files/upload "));
+        assert!(reqs[0].contains("voice_clone"));
+        assert!(reqs[1].starts_with("POST /v1/voice_clone "));
+        assert!(reqs[1].contains("987654321"));
+        assert!(reqs[2].starts_with("POST /model "));
+        assert!(reqs[2].contains("train_mode"));
     }
 }

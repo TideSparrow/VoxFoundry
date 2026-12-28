@@ -70,6 +70,31 @@ export const SCENARIO_CATALOG: ScenarioDefinition[] = [
       fr: "Mixeur multipiste · -16 LUFS · Ducking BGM automatique et SFX",
     },
   },
+  {
+    kind: "video-dubbing",
+    category: "creation",
+    tier: 1,
+    exportProfile: "dubbing:srt-aligned-wav",
+    accent: "#6366f1",
+    targetVersion: "v1.3.1",
+    ready: true,
+    titles: {
+      en: "Video Dubbing Studio",
+      "zh-CN": "视频翻译配音工作台",
+      ja: "動画吹き替えスタジオ",
+      ko: "비디오 더빙 스튜디오",
+      es: "Estudio de Doblaje de Video",
+      fr: "Studio de Doublage Vidéo",
+    },
+    subtitles: {
+      en: "Import video + SRT · Time-aligned multi-engine dubbing · Export synced WAV track",
+      "zh-CN": "导入视频 + SRT 字幕 · 时间码精准对齐配音 · 原片混音预览与对齐 WAV 导出",
+      ja: "動画＋SRT読込 · タイムコード同期吹き替え · WAV書き出し",
+      ko: "비디오 + SRT 가져오기 · 타임코드 정렬 더빙 · WAV 트랙 내보내기",
+      es: "Importa video + SRT · Doblaje sincronizado · Exporta pista WAV alineada",
+      fr: "Import vidéo + SRT · Doublage synchronisé · Export piste WAV alignée",
+    },
+  },
 ];
 
 export function getReadyScenarios(): ScenarioDefinition[] {

@@ -281,6 +281,7 @@ export interface MiniMaxTtsConfig {
   groupId: string;
   baseUrl: string;
   model: string;
+  customVoices?: CustomCloudVoiceEntry[];
 }
 
 export interface AzureTtsConfig {
@@ -357,6 +358,21 @@ export interface CloudProviderTestResult {
   latencyMs: number;
   bytes: number;
   error?: string | null;
+}
+
+export interface CloudCloneResult {
+  provider: string;
+  voiceId: string;
+  shortName: string;
+  displayName: string;
+}
+
+export interface CloudVoiceDesignResult {
+  provider: string;
+  voiceId: string;
+  shortName: string;
+  displayName: string;
+  previewAudioUrl: string;
 }
 
 export type S3ProviderPreset = "r2" | "s3" | "minio" | "custom";

@@ -94,6 +94,7 @@ import { BatchQueuePanel } from "./components/BatchQueuePanel";
 import { ScenarioCenterPanel } from "./components/ScenarioCenterPanel";
 import { WeChatDialogueStudio } from "./components/WeChatDialogueStudio";
 import { PodcastMultitrackStudio } from "./components/PodcastMultitrackStudio";
+import { VideoDubbingStudio } from "./components/VideoDubbingStudio";
 import {
   getScenarioDefinition,
   type ScenarioDefinition,
@@ -6107,10 +6108,18 @@ export default function App() {
         onClose={() => setRecordMyVoiceOpen(false)}
         locale={locale}
         localVoices={localVoices}
-        onVoicesChanged={refreshLocalVoices}
+        cloudTtsConfig={cloudTtsConfig}
+        onVoicesChanged={async () => {
+          await refreshLocalVoices();
+          await refreshCloudVoices();
+        }}
         onSelectVoice={(voiceId) => handleSelectVoice(voiceId)}
         onOpenLocalSettings={() => {
           setSettingsInitialSection("localvoice");
+          setSettingsOpen(true);
+        }}
+        onOpenCloudSettings={() => {
+          setSettingsInitialSection("cloudtts");
           setSettingsOpen(true);
         }}
       />
@@ -6384,6 +6393,35 @@ export default function App() {
                   setActiveScenarioRoute({ def: chatDef, projectId: saved.id });
                 }}
                 onSaveAsDocument={handleSaveScenarioAsDocument}
+              />
+            )}
+            {activeScenarioRoute.def.kind === "video-dubbing" && (
+              <VideoDubbingStudio
+                locale={locale}
+                t={t}
+                isDark={isDark}
+                allVoices={allVoices}
+                myVoices={myVoiceInfos}
+                favoriteVoices={favoriteVoices}
+                favoriteVoiceIds={favoriteVoiceSet}
+                recentVoices={recentVoices}
+                recommendedVoices={recommendedVoices}
+                otherVoices={otherVoices}
+                voiceAliases={voiceAliases}
+                loadingPreviewVoice={loadingPreviewVoice}
+                playingPreviewVoice={playingPreviewVoice}
+                onPreviewVoice={(v) => void handlePreviewVoice(v)}
+                onToggleFavoriteVoice={toggleFavoriteVoice}
+                onOpenRecordMyVoice={
+                  inTauri ? () => setRecordMyVoiceOpen(true) : undefined
+                }
+                onOpenCloudSettings={() => {
+                  setSettingsInitialSection("cloudtts");
+                  setSettingsOpen(true);
+                }}
+                defaultVoice={selectedVoice}
+                defaultRate={rate}
+                onBack={closeScenarioModalSmoothly}
               />
             )}
           </div>

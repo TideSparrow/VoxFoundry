@@ -25,8 +25,9 @@ use tokio::process::Command;
 use tokio::sync::Mutex;
 use tts_core::{
     cloud::{
-        cloud_voices_for_config, is_cloud_voice, synthesize_cloud_request, test_cloud_provider,
-        CloudProvider, CloudProviderTestResult, CloudTtsConfig,
+        clone_cloud_voice, cloud_voices_for_config, design_cloud_voice, is_cloud_voice,
+        synthesize_cloud_request, test_cloud_provider, CloudCloneResult, CloudProvider,
+        CloudProviderTestResult, CloudTtsConfig, CloudVoiceDesignResult,
     },
     edge::{EdgeTtsClient, SynthesizeRequest, VoiceInfo},
     engine::{is_local_voice, LocalTtsClient, LocalVoiceProfile},
@@ -258,6 +259,73 @@ async fn test_cloud_tts_provider(
     let parsed = CloudProvider::from_id(&provider)
         .ok_or_else(|| format!("Unknown cloud TTS provider: {provider}"))?;
     Ok(test_cloud_provider(&config, parsed).await)
+}
+
+#[tauri::command]
+async fn clone_cloud_voice_cmd(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    provider: String,
+    name: String,
+    audio_base64: String,
+    audio_ext: Option<String>,
+) -> Result<CloudCloneResult, String> {
+    let parsed = CloudProvider::from_id(&provider)
+        .ok_or_else(|| format!("Unknown cloud TTS provider: {provider}"))?;
+    let audio_bytes = BASE64
+        .decode(audio_base64.trim())
+        .map_err(|e| format!("Invalid base64 reference audio: {e}"))?;
+
+    let app_load = app.clone();
+    let mut cfg = tauri::async_runtime::spawn_blocking(move || cloud_tts::load_config(&app_load))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?;
+
+    let result = clone_cloud_voice(
+        &mut cfg,
+        parsed,
+        &name,
+        &audio_bytes,
+        audio_ext.as_deref().unwrap_or("wav"),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let app_save = app.clone();
+    let cfg_save = cfg.clone();
+    tauri::async_runtime::spawn_blocking(move || cloud_tts::save_config(&app_save, &cfg_save))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))??;
+    state.cache.lock().await.clear();
+    state.preview_cache.lock().await.clear();
+    Ok(result)
+}
+
+#[tauri::command]
+async fn design_cloud_voice_cmd(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    prompt: String,
+    preview_text: String,
+) -> Result<CloudVoiceDesignResult, String> {
+    let app_load = app.clone();
+    let mut cfg = tauri::async_runtime::spawn_blocking(move || cloud_tts::load_config(&app_load))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?;
+
+    let result = design_cloud_voice(&mut cfg, &name, &prompt, &preview_text)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let app_save = app.clone();
+    let cfg_save = cfg.clone();
+    tauri::async_runtime::spawn_blocking(move || cloud_tts::save_config(&app_save, &cfg_save))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))??;
+    state.cache.lock().await.clear();
+    state.preview_cache.lock().await.clear();
+    Ok(result)
 }
 
 #[tauri::command]
@@ -2231,6 +2299,8 @@ pub fn run() {
             save_cloud_tts_config,
             list_cloud_voices,
             test_cloud_tts_provider,
+            clone_cloud_voice_cmd,
+            design_cloud_voice_cmd,
             get_s3_storage_config,
             save_s3_storage_config,
             test_s3_storage_connection,

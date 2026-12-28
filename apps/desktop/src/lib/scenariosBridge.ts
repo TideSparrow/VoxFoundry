@@ -6,6 +6,7 @@ export type ScenarioCategory = "all" | "creation" | "learning" | "dev" | "family
 export type ScenarioKind =
   | "wechat-dialogue"
   | "podcast"
+  | "video-dubbing"
   | "short-video"
   | "blog-audio"
   | "shadowing"
