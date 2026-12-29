@@ -70,6 +70,8 @@ export function LocalVoiceSettingsPanel({
   const [installProgress, setInstallProgress] =
     useState<LocalInstallProgressPayload | null>(null);
   const [busyModelId, setBusyModelId] = useState<string | null>(null);
+  const [pendingInstallModel, setPendingInstallModel] =
+    useState<LocalModelInfo | null>(null);
   const [endpointTest, setEndpointTest] = useState<{
     state: "idle" | "testing" | "ok" | "error";
     message?: string;
@@ -657,7 +659,7 @@ export function LocalVoiceSettingsPanel({
                     <button
                       type="button"
                       disabled={busyModelId !== null}
-                      onClick={() => void handleInstallModel(m.id)}
+                      onClick={() => setPendingInstallModel(m)}
                       className={tealActionBtnCls}
                     >
                       <Download className="h-3.5 w-3.5" />
@@ -686,6 +688,143 @@ export function LocalVoiceSettingsPanel({
           );
         })}
       </div>
+
+      {/* Pre-download Hardware & License Confirmation Modal */}
+      {pendingInstallModel && (
+        <div
+          className="fixed inset-0 z-[140] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setPendingInstallModel(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="w-full max-w-md rounded-2xl border p-5 shadow-2xl space-y-4"
+            style={{
+              backgroundColor: "var(--bg-panel)",
+              borderColor: "var(--border-ctrl)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertCircle
+                className={`mt-0.5 h-5 w-5 shrink-0 ${
+                  pendingInstallModel.id === "voxcpm-2" ||
+                  pendingInstallModel.commercialTier === "non_commercial"
+                    ? "text-amber-400"
+                    : "text-teal-400"
+                }`}
+              />
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold">
+                  {isZh
+                    ? `下载前确认：${pendingInstallModel.name}`
+                    : `Confirm Download: ${pendingInstallModel.name}`}
+                </h3>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className={tagPillCls}>
+                    {pendingInstallModel.sizeLabel}
+                  </span>
+                  {pendingInstallModel.commercialTier === "commercial" ? (
+                    <span className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-500 dark:text-emerald-400">
+                      {isZh
+                        ? `可商用 · ${pendingInstallModel.licenseName ?? "Apache-2.0"}`
+                        : `Commercial · ${pendingInstallModel.licenseName ?? "Apache-2.0"}`}
+                    </span>
+                  ) : pendingInstallModel.commercialTier === "non_commercial" ? (
+                    <span className="rounded-md border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                      {isZh
+                        ? `仅限非商用 · ${pendingInstallModel.licenseName ?? "CC-BY-NC"}`
+                        : `Non-Commercial · ${pendingInstallModel.licenseName ?? "CC-BY-NC"}`}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+              {/* Hardware warning for heavy models */}
+              {pendingInstallModel.id === "voxcpm-2" && (
+                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-[11px] text-amber-600 dark:text-amber-300 space-y-1">
+                  <div className="font-semibold">
+                    {isZh
+                      ? "⚠️ 高硬件门槛提醒（请务必确认本机配置）"
+                      : "⚠️ Heavy Model Hardware Warning"}
+                  </div>
+                  <p>
+                    {isZh
+                      ? "VoxCPM2 为 2B 大模型，需下载约 4.62 GB 权重及 PyTorch 依赖（总计占用约 7–8 GB 磁盘）。流畅运行需要 NVIDIA 独显（≥8 GB 显存）或 Apple Silicon Mac（≥16 GB 统一内存）；普通 8 GB 内存无独显电脑会非常慢甚至内存溢出，建议普通电脑优先选用 M5-TTS。"
+                      : "VoxCPM2 is a 2B model (~4.62 GB weights + PyTorch, ~7–8 GB total disk). Requires NVIDIA GPU (≥8 GB VRAM) or Apple Silicon Mac (≥16 GB unified memory). CPU-only or 8 GB RAM machines will be very slow — use M5-TTS instead."}
+                  </p>
+                  {hardware && hardware.totalMemoryGb > 0 && hardware.totalMemoryGb < 15.5 && (
+                    <p className="font-semibold text-rose-500 dark:text-rose-400">
+                      {isZh
+                        ? `检测到本机内存仅约 ${hardware.totalMemoryGb.toFixed(0)} GB，低于推荐的 16 GB，强烈建议改用 M5-TTS！`
+                        : `Detected only ~${hardware.totalMemoryGb.toFixed(0)} GB RAM on this machine (< 16 GB recommended). M5-TTS is strongly recommended instead.`}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {pendingInstallModel.id === "m5-tts-onnx" && (
+                <div className="rounded-xl border border-teal-500/25 bg-teal-500/10 p-3 text-[11px] text-teal-700 dark:text-teal-300">
+                  {isZh
+                    ? "硬件提示：纯 CPU 可跑无需独显，需下载约 1.33 GB ONNX 权重，运行时占 2–3 GB 内存，普通轻薄本速度约 1–1.5 倍实时。支持 6 语种与粤语/四川话。"
+                    : "Hardware note: Runs on CPU without a GPU (~1.33 GB ONNX download, 2–3 GB RAM, ~1–1.5x real-time on standard laptops). Supports 6 languages + Cantonese/Sichuanese."}
+                </div>
+              )}
+
+              {/* License & Voice Rights notice */}
+              <div
+                className="rounded-xl border p-3 text-[11px] space-y-1"
+                style={{
+                  backgroundColor: "var(--bg-ctrl)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <div className="font-semibold text-[var(--text-primary)]">
+                  {isZh ? "协议与商用说明" : "License & Commercial Terms"}
+                </div>
+                <p>
+                  {isZh
+                    ? pendingInstallModel.licenseNoteZh ||
+                      "请遵守上游模型许可协议。"
+                    : pendingInstallModel.licenseNoteEn ||
+                      "Please follow the upstream model license."}
+                </p>
+                <p className="text-[10px] text-[var(--text-muted)]">
+                  {isZh
+                    ? "声音权提醒：无论所选模型是否可商用，均仅可克隆本人或已获书面授权的声音。"
+                    : "Voice rights: Regardless of model license, only clone your own voice or voices with explicit written consent."}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingInstallModel(null)}
+                className={subtleBtnCls}
+              >
+                {isZh ? "取消" : "Cancel"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = pendingInstallModel.id;
+                  setPendingInstallModel(null);
+                  void handleInstallModel(targetId);
+                }}
+                className={tealActionBtnCls}
+              >
+                <Download className="h-3.5 w-3.5" />
+                {isZh ? "我已了解，开始下载" : "I Understand, Download"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Custom Local HTTP Service (Advanced) */}
       <div className={`${cardSurfaceCls} p-4 space-y-3`}>

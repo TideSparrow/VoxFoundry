@@ -236,6 +236,7 @@ cargo run -p tts-core --bin edge-tts-health-check
 | :--- | :--- | :--- | :--- | :--- |
 | **F5-TTS（MLX / PyTorch）** | ✅ 已集成 | 代码 MIT / 权重 **CC-BY-NC-4.0** | ~514 MB（MLX）/ ~1.8 GB；Win 无独显较慢 | **权重禁止商用**；仅支持中英文（日韩自动回退 Edge） |
 | **M5-TTS（ONNX）** | ✅ 已集成 | **Apache-2.0**（自由商用） | ~1.33–1.73 GB（FP32）；普通 CPU 约 1–1.5x 实时 | 免登录一键下载、支持 6 语种及**粤语/四川话**；但 FP32 体积偏大、内存占 2–3 GB、长文偶有音调发飘、ONNX 版暂仅支持克隆 |
+| **VoxCPM2（48kHz 旗舰）** | ✅ 已集成 | **Apache-2.0**（自由商用） | **~4.62 GB**（2B + PyTorch 共约 7–8 GB） | 48kHz 录音棚音质、30 语种 + **9 种中文方言**；⚠️ **硬件门槛高**：需 NVIDIA 独显（≥8GB 显存）或 16GB+ 内存 Apple Silicon Mac，普通无独显 8GB 电脑跑不动或极慢 |
 | **NeuTTS Mini 1** | 🗓️ 轻量候选 | **NeuTTS Open License 1.1** | **~80 MB**（Q8）；普通 CPU/ANE 约 **10x** 实时 | 超轻极速、9 语种、带词级时间戳；但 **HF 门控需用户自备 Token**、不支持方言、单次上限 30 秒、年营收 ≥ 100 万美元需商业授权 |
 | **CosyVoice 2 / Kokoro-82M** | 🗓️ 外部 / 备选 | Apache-2.0 | CosyVoice 数 GB；Kokoro ~300 MB | CosyVoice 依赖重且无独显慢；Kokoro **不支持声音克隆**且中文一般 |
 

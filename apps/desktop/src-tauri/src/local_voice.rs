@@ -394,6 +394,7 @@ pub fn build_model_catalog(app: &AppHandle, config: &LocalVoiceConfig) -> Vec<Lo
     };
 
     let (m5_installed, m5_bytes) = check_installed("m5-tts-onnx");
+    let (voxcpm_installed, voxcpm_bytes) = check_installed("voxcpm-2");
     let (mlx_installed, mlx_bytes) = check_installed("f5-tts-mlx");
     let (f5_installed, f5_bytes) = check_installed("f5-tts");
 
@@ -425,6 +426,34 @@ pub fn build_model_catalog(app: &AppHandle, config: &LocalVoiceConfig) -> Vec<Lo
             commercial_tier: "commercial".to_string(),
             license_note_zh: "可自由商用（无营收上限）；克隆音色须为本人或已获书面授权的声音。".to_string(),
             license_note_en: "Free for commercial use (no revenue cap). Only clone your own or authorized voices.".to_string(),
+        },
+        LocalModelInfo {
+            id: "voxcpm-2".to_string(),
+            name: "VoxCPM2 (48kHz 旗舰)".to_string(),
+            description_zh: "OpenBMB 清华系 2B 旗舰开源语音模型，输出 48kHz 录音棚级音质，支持 30 种语言与 9 种中文方言（川/粤/吴/东北/河南/陕西/山东/天津/闽南）及高保真克隆。注意：模型重，需 NVIDIA 独显（≥8GB 显存）或 16GB+ 内存 Apple Silicon Mac，普通无独显 8GB 电脑跑不动或极慢。".to_string(),
+            description_en: "OpenBMB 2B flagship studio-grade 48kHz TTS supporting 30 languages, 9 Chinese dialects, and high-fidelity voice cloning. Heavy model: requires NVIDIA GPU (≥8GB VRAM) or Apple Silicon Mac (≥16GB unified memory); not suitable for low-RAM CPU-only PCs.".to_string(),
+            size_label: "~4.62 GB (2B)".to_string(),
+            tags_zh: vec![
+                "48kHz 录音棚音质".to_string(),
+                "30 语种 + 9 方言".to_string(),
+                "高配独显 / Mac 16G+".to_string(),
+            ],
+            tags_en: vec![
+                "48kHz Studio".to_string(),
+                "30 Langs + 9 Dialects".to_string(),
+                "GPU / Mac 16GB+".to_string(),
+            ],
+            recommended: false,
+            managed_installable: true,
+            installed: voxcpm_installed,
+            installed_bytes: voxcpm_bytes,
+            active: config.active_model_id == "voxcpm-2",
+            platform_note_zh: "硬性建议：NVIDIA ≥8GB 显存 或 Apple Silicon ≥16GB 内存（无独显普通 PC 慎装）".to_string(),
+            platform_note_en: "Requires NVIDIA ≥8GB VRAM or Apple Silicon ≥16GB RAM (very slow on CPU-only PCs)".to_string(),
+            license_name: "Apache-2.0".to_string(),
+            commercial_tier: "commercial".to_string(),
+            license_note_zh: "可自由商用（无营收上限）；下载约 4.62 GB + PyTorch 依赖（总占 7–8 GB），克隆音色须获本人授权。".to_string(),
+            license_note_en: "Free for commercial use (no revenue cap). ~4.62 GB weights + PyTorch (~7–8 GB total). Only clone authorized voices.".to_string(),
         },
         LocalModelInfo {
             id: "f5-tts-mlx".to_string(),
@@ -948,6 +977,7 @@ pub async fn install_managed_model(
             "tokenizers",
             "huggingface_hub",
         ],
+        "voxcpm-2" => vec!["voxcpm", "soundfile"],
         "f5-tts-mlx" => vec!["f5-tts-mlx"],
         "f5-tts" => vec!["f5-tts"],
         _ => {
@@ -1085,6 +1115,10 @@ pub async fn install_managed_model(
              files = ['manifest.json','tokenizer.json','text_embeddings.npy','audio_embeddings.npy','backbone.onnx','depth_frame.onnx','codec_encoder.onnx','codec_decoder_cached.onnx','codec_cached.json','codec_identity.json']; \
              snapshot_download('ASLP-lab/M5-TTS-50M-ONNX', allow_patterns=files); \
              import onnxruntime, tokenizers, soundfile, scipy; print('ok')"
+        } else if clean_id == "voxcpm-2" {
+            "from huggingface_hub import snapshot_download; \
+             snapshot_download('openbmb/VoxCPM2'); \
+             import voxcpm, soundfile; print('ok')"
         } else if clean_id == "f5-tts-mlx" {
             "from f5_tts_mlx.cfm import F5TTS; F5TTS.from_pretrained('lucasnewman/f5-tts-mlx', quantization_bits=8); print('ok')"
         } else {
@@ -1230,6 +1264,11 @@ pub async fn uninstall_managed_model(
     let hf_hub = base_dir.join("hf-cache").join("hub");
     if clean == "m5-tts-onnx" {
         let target = hf_hub.join("models--ASLP-lab--M5-TTS-50M-ONNX");
+        if target.exists() {
+            let _ = std::fs::remove_dir_all(&target);
+        }
+    } else if clean == "voxcpm-2" {
+        let target = hf_hub.join("models--openbmb--VoxCPM2");
         if target.exists() {
             let _ = std::fs::remove_dir_all(&target);
         }

@@ -25,6 +25,7 @@ import {
 } from "../lib/cloudTtsBridge";
 import {
   getActiveLocalModelId,
+  getCommercialLocalModelLabel,
   isLocalModelCommercial,
   isVoiceCommercial,
   subscribeActiveLocalModel,
@@ -694,8 +695,8 @@ export function VoicePickerDropdown({
                     <div className="mb-1 flex items-center justify-between px-2 text-[10px] font-semibold uppercase tracking-wide text-emerald-500">
                       <span>
                         {locale === "zh-CN"
-                          ? "本地可商用 (M5-TTS · Apache-2.0)"
-                          : "Local Commercial (M5-TTS · Apache-2.0)"}
+                          ? `本地可商用 (${getCommercialLocalModelLabel(activeLocalModelId)})`
+                          : `Local Commercial (${getCommercialLocalModelLabel(activeLocalModelId)})`}
                       </span>
                       <span className="font-mono opacity-75">
                         {myVoices.length}

@@ -4,9 +4,17 @@ import type { VoiceInfo } from "./types";
 /**
  * Local model IDs whose weights are licensed for unrestricted commercial use.
  * - `m5-tts-onnx`: Apache-2.0 (commercial use allowed, no revenue cap)
+ * - `voxcpm-2`: Apache-2.0 (commercial use allowed, no revenue cap; heavy 2B GPU/16GB+ Mac model)
  * - `f5-tts-mlx` / `f5-tts`: CC-BY-NC-4.0 weights (non-commercial only)
  */
-const COMMERCIAL_LOCAL_MODEL_IDS = new Set<string>(["m5-tts-onnx"]);
+const COMMERCIAL_LOCAL_MODEL_IDS = new Set<string>(["m5-tts-onnx", "voxcpm-2"]);
+
+export function getCommercialLocalModelLabel(modelId: string): string {
+  const id = modelId.trim();
+  if (id === "voxcpm-2") return "VoxCPM2 · Apache-2.0";
+  if (id === "m5-tts-onnx") return "M5-TTS · Apache-2.0";
+  return id;
+}
 
 let cachedActiveLocalModelId = "";
 const listeners = new Set<(modelId: string) => void>();

@@ -266,6 +266,7 @@ VoxFoundry/
 | :--- | :--- | :--- | :--- | :--- |
 | **F5-TTS (MLX / PyTorch)** | ✅ Integrated | Code MIT / Weights **CC-BY-NC-4.0** | ~514 MB (MLX) / ~1.8 GB; slow on non-GPU Windows | **Non-commercial weights**; ZH/EN only (JA/KO fall back to Edge) |
 | **M5-TTS (ONNX)** | ✅ Integrated | **Apache-2.0** (commercial-friendly) | ~1.33–1.73 GB (FP32); ~1–1.5x real-time on CPU | No HF login gate, 6 languages + **Cantonese / Sichuanese**; large FP32 download, 2–3 GB RAM, occasional prosody drift on long text, ONNX supports cloning only |
+| **VoxCPM2 (48kHz Flagship)** | ✅ Integrated | **Apache-2.0** (commercial-friendly) | **~4.62 GB** (2B + PyTorch ~7–8 GB total) | 48kHz studio audio, 30 languages + **9 Chinese dialects**; ⚠️ **Heavy hardware requirement**: needs NVIDIA GPU (≥8GB VRAM) or Apple Silicon Mac (≥16GB unified memory); very slow on low-RAM CPU-only PCs |
 | **NeuTTS Mini 1** | 🗓️ Lightweight Candidate | **NeuTTS Open License 1.1** | **~80 MB** (Q8); ~**10x** real-time on CPU / Apple ANE | Ultra-light & fast, 9 languages, native word timings; **HF gated (user must supply own HF Token)**, no Chinese dialects, 30s per-call cap, USD 1M annual revenue commercial threshold |
 | **CosyVoice 2 / Kokoro-82M** | 🗓️ External / Alt | Apache-2.0 | CosyVoice multi-GB; Kokoro ~300 MB | CosyVoice is heavy without GPU; Kokoro has **no voice cloning** |
 

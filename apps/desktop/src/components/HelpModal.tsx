@@ -394,7 +394,7 @@ export function HelpModal({ open, onClose, locale }: HelpModalProps) {
                     <strong>音色下拉框「可商用」标签页</strong>：已自动筛选出可用于盈利视频/播客/商业项目的音色（包括云端付费 API 与本地 <strong>M5-TTS Apache-2.0</strong>），自动排除不可商用的引擎。
                   </li>
                   <li>
-                    <strong>YouTube / B站 / 抖音开分成、接广告、带货、付费课程</strong>：推荐使用 <strong>M5-TTS（本地 Apache-2.0）</strong> 或 <strong>云端 BYOK 付费版</strong>（豆包 3.0 / ElevenLabs 付费档 / MiniMax / Fish Audio / OpenAI / Azure）。<strong>不要使用</strong>微软 Edge TTS（无商用授权）和 F5-TTS（权重为 CC-BY-NC，禁止商用）。
+                    <strong>YouTube / B站 / 抖音开分成、接广告、带货、付费课程</strong>：推荐使用本地 <strong>M5-TTS（普通电脑 CPU 可跑）</strong>、<strong>VoxCPM2（48kHz 旗舰，需独显或 16GB+ Mac）</strong>（均为 Apache-2.0 可商用），或 <strong>云端 BYOK 付费版</strong>（豆包 3.0 / ElevenLabs 付费档 / MiniMax / Fish Audio / OpenAI / Azure）。<strong>不要使用</strong>微软 Edge TTS（无商用授权）和 F5-TTS（权重为 CC-BY-NC，禁止商用）。
                   </li>
                   <li>
                     <strong>个人听书 / 划词读文章 / 学习笔记（不盈利）</strong>：全部引擎均可自由使用。
@@ -409,7 +409,7 @@ export function HelpModal({ open, onClose, locale }: HelpModalProps) {
                     <strong>“Commercial” tab in the Voice Picker</strong>: Automatically filters commercial-safe voices (paid Cloud BYOK APIs + local <strong>M5-TTS Apache-2.0</strong>) and excludes non-commercial engines.
                   </li>
                   <li>
-                    <strong>Monetized YouTube, podcasts, sponsorships & paid courses</strong>: Use <strong>M5-TTS (Apache-2.0)</strong> or <strong>paid Cloud BYOK tiers</strong> (Doubao 3.0, ElevenLabs paid, MiniMax, Fish Audio, OpenAI, Azure). Avoid Edge TTS (no commercial grant) and F5-TTS (CC-BY-NC non-commercial weights).
+                    <strong>Monetized YouTube, podcasts, sponsorships & paid courses</strong>: Use local <strong>M5-TTS (CPU-friendly)</strong>, <strong>VoxCPM2 (48kHz flagship, requires NVIDIA ≥8GB GPU or 16GB+ Apple Silicon Mac)</strong> (both Apache-2.0), or <strong>paid Cloud BYOK tiers</strong> (Doubao 3.0, ElevenLabs paid, MiniMax, Fish Audio, OpenAI, Azure). Avoid Edge TTS (no commercial grant) and F5-TTS (CC-BY-NC non-commercial weights).
                   </li>
                   <li>
                     <strong>Personal listening & non-monetized study</strong>: All engines are fine to use.

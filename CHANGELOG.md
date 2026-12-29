@@ -3,6 +3,26 @@
 All notable changes to **VoxFoundry** (formerly *Text to Voice Studio*) are documented here.
 The GitHub Release workflow automatically reads the matching `## vX.Y.Z` section from this file when publishing a release.
 
+## v1.5.1
+
+### What's Changed
+- **VoxCPM2 (48kHz Flagship, Apache-2.0) Local Voice Engine**:
+  - Added `openbmb/VoxCPM2` (`voxcpm-2`, **Apache-2.0**, commercial-friendly) to the managed local voice engine (`local_voice.rs`, `local_tts_server.py`, `tts-core`), delivering 48kHz studio-grade audio across 30 languages and 9 Chinese dialects with full multilingual support (no Edge fallback for JA/KO).
+  - Updated the Commercial ("可商用") Voice Picker tab (`voiceCommercial.ts`, `VoicePickerDropdown.tsx`) to dynamically display the active commercial local model (`VoxCPM2 · Apache-2.0` / `M5-TTS · Apache-2.0`).
+- **Pre-Download Hardware & License Confirmation Modal**:
+  - Added a confirmation dialog in `LocalVoiceSettingsPanel` before downloading local models, displaying real-time hardware requirements (including `< 16 GB RAM` warning for VoxCPM2), license terms, and voice-rights reminders.
+- **Docs & Roadmap Sync**:
+  - Updated `docs/MODELS_AND_LICENSES.md`, `HelpModal.tsx`, bilingual READMEs with VoxCPM2 details, and marked Scenario 4 (Blog & Newsletter Audio Studio) as shipped in `docs/ROADMAP_SCENARIOS.md`.
+
+### 更新说明
+- **新增 VoxCPM2（48kHz 旗舰 · Apache-2.0）本地可商用语音克隆引擎**：
+  - 在托管本地声音克隆引擎中集成 `openbmb/VoxCPM2`（`voxcpm-2`，**Apache-2.0 可自由商用**），输出 48kHz 录音棚级音质，支持 30 种语言与 9 种中文方言，启用后多语种段落直接本地合成不回退 Edge。
+  - 音色下拉框「可商用」标签页现已按当前启用的本地可商用模型动态展示徽标（`VoxCPM2 · Apache-2.0` / `M5-TTS · Apache-2.0`）。
+- **本地模型下载前硬件与协议确认弹窗**：
+  - 在本地声音设置中下载模型前增加确认弹窗，自动检测本机内存并提示硬件门槛（如 VoxCPM2 内存不足 16 GB 强提醒）、模型商用协议及声音授权提醒。
+- **文档与路线图同步**：
+  - 同步更新 `docs/MODELS_AND_LICENSES.md`、帮助弹窗与双语 README 的 VoxCPM2 说明，并在 `docs/ROADMAP_SCENARIOS.md` 中将场景 4（博客 / Newsletter 有声化）标记为已交付（`v1.5.0 ✅`）。
+
 ## v1.5.0
 
 ### What's Changed

@@ -264,8 +264,9 @@ where
                     return (hash, Err(TtsError::Cancelled));
                 }
                 let res = if is_local_voice(&req.voice) {
-                    let local_supports_multilingual = local_ctx
-                        .is_some_and(|ctx| ctx.model_id == "m5-tts-onnx");
+                    let local_supports_multilingual = local_ctx.is_some_and(|ctx| {
+                        matches!(ctx.model_id.as_str(), "m5-tts-onnx" | "voxcpm-2")
+                    });
                     if !local_supports_multilingual {
                         if let Some((_lang, fallback_voice)) =
                             detect_local_unsupported_language(&req.text)

@@ -31,6 +31,7 @@ _INFER_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx-infe
 _F5_MLX_INSTANCE = None
 _F5_TORCH_INSTANCE = None
 _M5_ONNX_INSTANCE = None
+_VOXCPM2_INSTANCE = None
 _REF_AUDIO_CACHE: dict[str, tuple[float, object]] = {}
 _M5_REF_CODES_CACHE: dict[str, tuple[float, object]] = {}
 
@@ -554,6 +555,61 @@ def synthesize_m5_tts_onnx(text: str, ref_audio: str, ref_text: str, speed: floa
             sf.write(out_wav, full_wave, runtime.sample_rate)
 
 
+def get_cached_voxcpm2():
+    global _VOXCPM2_INSTANCE
+    if _VOXCPM2_INSTANCE is None:
+        from voxcpm import VoxCPM
+
+        # optimize=False avoids torch.compile failures on Apple Silicon MPS / CPU
+        # while still using CUDA or MPS automatically when available.
+        _VOXCPM2_INSTANCE = VoxCPM.from_pretrained(
+            "openbmb/VoxCPM2",
+            load_denoiser=False,
+            optimize=False,
+        )
+    return _VOXCPM2_INSTANCE
+
+
+def synthesize_voxcpm2(text: str, ref_audio: str, ref_text: str, speed: float, out_wav: str) -> None:
+    import numpy as np
+    import soundfile as sf
+
+    with _MODEL_LOCK:
+        model = get_cached_voxcpm2()
+        sr = int(getattr(getattr(model, "tts_model", None), "sample_rate", 48_000))
+        chunks = split_cjk_en_sentences(text, max_chars=150)
+        waves = []
+        clean_ref_text = ref_text.strip()
+        for chunk in chunks:
+            kwargs = {
+                "text": chunk,
+                "reference_wav_path": ref_audio,
+                "cfg_value": 2.0,
+                "inference_timesteps": 10,
+            }
+            if clean_ref_text:
+                kwargs["prompt_wav_path"] = ref_audio
+                kwargs["prompt_text"] = clean_ref_text
+            wav = model.generate(**kwargs)
+            np_wav = np.asarray(wav, dtype=np.float32).reshape(-1)
+            if len(np_wav) > 0:
+                waves.append(np_wav)
+        full_wave = np.concatenate(waves) if len(waves) > 1 else (waves[0] if waves else np.zeros(2400, dtype=np.float32))
+        if abs(speed - 1.0) > 0.03:
+            raw_wav = out_wav + ".raw.wav"
+            sf.write(raw_wav, full_wave, sr)
+            clamped = max(0.5, min(2.0, speed))
+            res = subprocess.run(
+                [FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error", "-i", raw_wav, "-filter:a", f"atempo={clamped:.3f}", out_wav],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode != 0:
+                sf.write(out_wav, full_wave, sr)
+        else:
+            sf.write(out_wav, full_wave, sr)
+
+
 def run_synthesis(model_id: str, text: str, ref_audio: str, ref_text: str, speed: float) -> tuple[bytes, float]:
     # Always execute MLX / GPU inference on a single dedicated worker thread so
     # thread-local Metal GPU streams (Stream(gpu, 0)) remain valid across requests.
@@ -572,6 +628,8 @@ def _run_synthesis_on_worker(model_id: str, text: str, ref_audio: str, ref_text:
 
         if model_id == "m5-tts-onnx":
             synthesize_m5_tts_onnx(text, ref_audio, ref_text, speed, out_wav)
+        elif model_id == "voxcpm-2":
+            synthesize_voxcpm2(text, ref_audio, ref_text, speed, out_wav)
         elif model_id == "f5-tts-mlx":
             synthesize_f5_tts_mlx(text, ref_audio, ref_text, speed, out_wav)
         elif model_id == "f5-tts":
