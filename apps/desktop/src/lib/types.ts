@@ -213,6 +213,10 @@ export interface LocalModelInfo {
   active: boolean;
   platformNoteZh: string;
   platformNoteEn: string;
+  licenseName?: string;
+  commercialTier?: "commercial" | "non_commercial" | "conditional" | "custom" | string;
+  licenseNoteZh?: string;
+  licenseNoteEn?: string;
 }
 
 export interface LocalEngineStatus {

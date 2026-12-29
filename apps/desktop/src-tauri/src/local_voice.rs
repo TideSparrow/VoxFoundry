@@ -78,6 +78,11 @@ pub struct LocalModelInfo {
     pub active: bool,
     pub platform_note_zh: String,
     pub platform_note_en: String,
+    pub license_name: String,
+    /// "commercial" | "non_commercial" | "conditional" | "custom"
+    pub commercial_tier: String,
+    pub license_note_zh: String,
+    pub license_note_en: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -388,10 +393,39 @@ pub fn build_model_catalog(app: &AppHandle, config: &LocalVoiceConfig) -> Vec<Lo
         }
     };
 
+    let (m5_installed, m5_bytes) = check_installed("m5-tts-onnx");
     let (mlx_installed, mlx_bytes) = check_installed("f5-tts-mlx");
     let (f5_installed, f5_bytes) = check_installed("f5-tts");
 
     vec![
+        LocalModelInfo {
+            id: "m5-tts-onnx".to_string(),
+            name: "M5-TTS (ONNX)".to_string(),
+            description_zh: "Apache-2.0 可商用轻量多语种克隆引擎（50M LM + 独立编解码器），无需显卡与 HF 登录，支持中/英/日/韩/德/法 6 语种及粤语、四川话。适合 YouTube/B站分成视频与商业项目；普通轻薄本 CPU 约 1–1.5 倍实时。".to_string(),
+            description_en: "Apache-2.0 commercial-friendly multilingual voice cloning (50M LM + ONNX codec). No GPU or HF login required. Supports ZH/EN/JA/KO/DE/FR + Cantonese & Sichuanese. ~1–1.5x real-time on standard laptop CPUs.".to_string(),
+            size_label: "~1.33 GB (ONNX)".to_string(),
+            tags_zh: vec![
+                "6 语种 + 粤/川".to_string(),
+                "纯 CPU 免显卡".to_string(),
+                "免登录下载".to_string(),
+            ],
+            tags_en: vec![
+                "6 Langs + Dialects".to_string(),
+                "CPU / No GPU".to_string(),
+                "No HF Login".to_string(),
+            ],
+            recommended: !is_apple_silicon,
+            managed_installable: true,
+            installed: m5_installed,
+            installed_bytes: m5_bytes,
+            active: config.active_model_id == "m5-tts-onnx",
+            platform_note_zh: "支持 macOS / Windows / Linux（仅克隆，需 2–3 GB 内存）".to_string(),
+            platform_note_en: "macOS / Windows / Linux (cloning only, ~2–3 GB RAM)".to_string(),
+            license_name: "Apache-2.0".to_string(),
+            commercial_tier: "commercial".to_string(),
+            license_note_zh: "可自由商用（无营收上限）；克隆音色须为本人或已获书面授权的声音。".to_string(),
+            license_note_en: "Free for commercial use (no revenue cap). Only clone your own or authorized voices.".to_string(),
+        },
         LocalModelInfo {
             id: "f5-tts-mlx".to_string(),
             name: "F5-TTS MLX".to_string(),
@@ -415,6 +449,10 @@ pub fn build_model_catalog(app: &AppHandle, config: &LocalVoiceConfig) -> Vec<Lo
             } else {
                 "Requires Apple Silicon (M1–M4) Mac".to_string()
             },
+            license_name: "CC-BY-NC-4.0".to_string(),
+            commercial_tier: "non_commercial".to_string(),
+            license_note_zh: "权重仅限非商用（个人听书/学习）；YouTube/B站分成或商业项目请用 M5-TTS 或云端付费 API。".to_string(),
+            license_note_en: "Non-commercial weights only. Use M5-TTS or paid Cloud TTS for monetized videos or commercial work.".to_string(),
         },
         LocalModelInfo {
             id: "f5-tts".to_string(),
@@ -424,13 +462,17 @@ pub fn build_model_catalog(app: &AppHandle, config: &LocalVoiceConfig) -> Vec<Lo
             size_label: "~1.8 GB".to_string(),
             tags_zh: vec!["跨平台".to_string(), "仅支持中 / 英".to_string(), "CUDA / CPU".to_string()],
             tags_en: vec!["Cross-platform".to_string(), "ZH / EN Only".to_string(), "CUDA / CPU".to_string()],
-            recommended: !is_apple_silicon,
+            recommended: false,
             managed_installable: true,
             installed: f5_installed,
             installed_bytes: f5_bytes,
             active: config.active_model_id == "f5-tts",
-            platform_note_zh: "支持 Windows / Linux / macOS".to_string(),
-            platform_note_en: "Supports Windows / Linux / macOS".to_string(),
+            platform_note_zh: "支持 Windows / Linux / macOS（无独显较慢）".to_string(),
+            platform_note_en: "Windows / Linux / macOS (slow without NVIDIA GPU)".to_string(),
+            license_name: "CC-BY-NC-4.0".to_string(),
+            commercial_tier: "non_commercial".to_string(),
+            license_note_zh: "权重仅限非商用（个人听书/学习）；YouTube/B站分成或商业项目请用 M5-TTS 或云端付费 API。".to_string(),
+            license_note_en: "Non-commercial weights only. Use M5-TTS or paid Cloud TTS for monetized videos or commercial work.".to_string(),
         },
         LocalModelInfo {
             id: "cosyvoice-2".to_string(),
@@ -447,6 +489,10 @@ pub fn build_model_catalog(app: &AppHandle, config: &LocalVoiceConfig) -> Vec<Lo
             active: config.mode == "custom",
             platform_note_zh: "通过自定义本地地址接入".to_string(),
             platform_note_en: "Connect via Custom Local Service".to_string(),
+            license_name: "依外部模型协议".to_string(),
+            commercial_tier: "custom".to_string(),
+            license_note_zh: "商用权限以你自行部署的模型协议为准（如 CosyVoice 2 为 Apache-2.0）。".to_string(),
+            license_note_en: "Follows the license of your self-hosted model (e.g. Apache-2.0 for CosyVoice 2).".to_string(),
         },
     ]
 }
@@ -893,15 +939,24 @@ pub async fn install_managed_model(
     model_id: &str,
 ) -> Result<(), String> {
     let clean_id = model_id.trim().to_string();
-    let pip_pkg = match clean_id.as_str() {
-        "f5-tts-mlx" => "f5-tts-mlx",
-        "f5-tts" => "f5-tts",
+    let pip_pkgs: Vec<&str> = match clean_id.as_str() {
+        "m5-tts-onnx" => vec![
+            "onnxruntime",
+            "numpy",
+            "soundfile",
+            "scipy",
+            "tokenizers",
+            "huggingface_hub",
+        ],
+        "f5-tts-mlx" => vec!["f5-tts-mlx"],
+        "f5-tts" => vec!["f5-tts"],
         _ => {
             return Err(format!(
                 "Model '{clean_id}' does not support one-click managed install yet. Use Custom Local Service instead."
             ));
         }
     };
+    let pip_label = pip_pkgs.join(" ");
 
     {
         let mut guard = state.inner.lock().await;
@@ -969,14 +1024,14 @@ pub async fn install_managed_model(
         {
             let mut guard = state.inner.lock().await;
             guard.install_progress = Some(40);
-            guard.install_message = Some(format!("Installing {pip_pkg} runtime dependencies..."));
+            guard.install_message = Some(format!("Installing {pip_label} runtime dependencies..."));
         }
         emit_install_progress(
             app,
             &clean_id,
             40,
             "deps",
-            &format!("Installing {pip_pkg} runtime dependencies..."),
+            &format!("Installing {pip_label} runtime dependencies..."),
             false,
             None,
         );
@@ -986,11 +1041,11 @@ pub async fn install_managed_model(
             let mut c = tokio::process::Command::new(uv);
             c.args(["pip", "install", "--python"])
                 .arg(&venv_py)
-                .arg(pip_pkg);
+                .args(&pip_pkgs);
             c
         } else {
             let mut c = tokio::process::Command::new(&venv_py);
-            c.args(["-m", "pip", "install", pip_pkg]);
+            c.args(["-m", "pip", "install"]).args(&pip_pkgs);
             c
         };
         if cfg.mirror == "hf-mirror" {
@@ -1001,7 +1056,7 @@ pub async fn install_managed_model(
         let pip_out = pip_cmd
             .output()
             .await
-            .map_err(|e| format!("Failed to install {pip_pkg}: {e}"))?;
+            .map_err(|e| format!("Failed to install {pip_label}: {e}"))?;
         if !pip_out.status.success() {
             return Err(format!(
                 "Package install failed: {}",
@@ -1025,7 +1080,12 @@ pub async fn install_managed_model(
             None,
         );
 
-        let verify_script = if clean_id == "f5-tts-mlx" {
+        let verify_script = if clean_id == "m5-tts-onnx" {
+            "from huggingface_hub import snapshot_download; \
+             files = ['manifest.json','tokenizer.json','text_embeddings.npy','audio_embeddings.npy','backbone.onnx','depth_frame.onnx','codec_encoder.onnx','codec_decoder_cached.onnx','codec_cached.json','codec_identity.json']; \
+             snapshot_download('ASLP-lab/M5-TTS-50M-ONNX', allow_patterns=files); \
+             import onnxruntime, tokenizers, soundfile, scipy; print('ok')"
+        } else if clean_id == "f5-tts-mlx" {
             "from f5_tts_mlx.cfm import F5TTS; F5TTS.from_pretrained('lucasnewman/f5-tts-mlx', quantization_bits=8); print('ok')"
         } else {
             "import f5_tts; print('ok')"
@@ -1168,7 +1228,12 @@ pub async fn uninstall_managed_model(
 
     // Also remove this model's downloaded weights in hf-cache so disk space is actually reclaimed.
     let hf_hub = base_dir.join("hf-cache").join("hub");
-    if clean == "f5-tts-mlx" {
+    if clean == "m5-tts-onnx" {
+        let target = hf_hub.join("models--ASLP-lab--M5-TTS-50M-ONNX");
+        if target.exists() {
+            let _ = std::fs::remove_dir_all(&target);
+        }
+    } else if clean == "f5-tts-mlx" {
         for repo_dir in [
             "models--lucasnewman--f5-tts-mlx",
             "models--lucasnewman--vocos-mel-24khz",

@@ -120,6 +120,31 @@ export const SCENARIO_CATALOG: ScenarioDefinition[] = [
       fr: "Découpage par scènes · Aperçu 9:16 styles OpenFilm · Silences réduits & SRT",
     },
   },
+  {
+    kind: "blog-audio",
+    category: "creation",
+    tier: 1,
+    exportProfile: "blog-audio:html",
+    accent: "#3b82f6",
+    targetVersion: "v1.4.5",
+    ready: true,
+    titles: {
+      en: "Blog & Newsletter Audio Studio",
+      "zh-CN": "博客 / Newsletter 有声化",
+      ja: "ブログ・ニュースレター音声化",
+      ko: "블로그 / 뉴스레터 오디오화",
+      es: "Audio para Blogs y Newsletters",
+      fr: "Audio Blog & Newsletter",
+    },
+    subtitles: {
+      en: "Smart Markdown cleaner · Live <voxfoundry-player> preview · 5-framework embed & Cloudflare R2",
+      "zh-CN": "智能跳过 Frontmatter/代码/图片 · 实时文章内嵌试听 · 5 框架一键嵌入与 R2 发布",
+      ja: "Frontmatter・コード・画像を自動スキップ · 記事埋込プレビュー＆R2ワンクリック公開",
+      ko: "Frontmatter·코드·이미지 자동 건너뛰기 · 실시간 임베드 미리보기 & R2 원클릭 배포",
+      es: "Limpieza Markdown inteligente · Vista previa incrustada · Código para 5 frameworks y R2",
+      fr: "Nettoyage Markdown intelligent · Aperçu intégré · Embed 5 frameworks et Cloudflare R2",
+    },
+  },
 ];
 
 export function getReadyScenarios(): ScenarioDefinition[] {

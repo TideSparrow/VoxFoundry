@@ -9,6 +9,7 @@ import {
   Mic,
   Plus,
   Search,
+  ShieldCheck,
   Square,
   Star,
   Volume2,
@@ -22,6 +23,12 @@ import {
   getCloudProviderLabel,
   isCloudVoice,
 } from "../lib/cloudTtsBridge";
+import {
+  getActiveLocalModelId,
+  isLocalModelCommercial,
+  isVoiceCommercial,
+  subscribeActiveLocalModel,
+} from "../lib/voiceCommercial";
 import {
   getVoiceDisplayMeta,
   type VoiceAliasMap,
@@ -63,7 +70,14 @@ interface VoicePickerDropdownProps {
   fullWidth?: boolean;
 }
 
-type VoicePickerTab = "myvoices" | "cloud" | "favorites" | "recent" | "recommended" | "all";
+type VoicePickerTab =
+  | "myvoices"
+  | "commercial"
+  | "cloud"
+  | "favorites"
+  | "recent"
+  | "recommended"
+  | "all";
 
 export function VoicePickerDropdown({
   voices,
@@ -108,6 +122,14 @@ export function VoicePickerDropdown({
   const [cloudProviderFilter, setCloudProviderFilter] = useState<
     CloudProviderId | "all"
   >("all");
+  const [activeLocalModelId, setActiveLocalModelId] = useState<string>(() =>
+    getActiveLocalModelId()
+  );
+
+  useEffect(() => {
+    setActiveLocalModelId(getActiveLocalModelId());
+    return subscribeActiveLocalModel(setActiveLocalModelId);
+  }, []);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -247,6 +269,20 @@ export function VoicePickerDropdown({
     [voices]
   );
 
+  const commercialVoices = useMemo(() => {
+    const seen = new Set<string>();
+    const out: VoiceInfo[] = [];
+    for (const v of [...myVoices, ...cloudVoices]) {
+      if (isVoiceCommercial(v, activeLocalModelId) && !seen.has(v.shortName)) {
+        seen.add(v.shortName);
+        out.push(v);
+      }
+    }
+    return out;
+  }, [myVoices, cloudVoices, activeLocalModelId]);
+
+  const localIsCommercial = isLocalModelCommercial(activeLocalModelId);
+
   const cloudVoiceGroups = useMemo(() => {
     const order: CloudProviderId[] = [
       "fal",
@@ -308,6 +344,11 @@ export function VoicePickerDropdown({
         count: myVoices.length,
       });
     }
+    tabs.push({
+      id: "commercial",
+      label: locale === "zh-CN" ? "可商用" : "Commercial",
+      count: commercialVoices.length,
+    });
     if (cloudVoices.length > 0 || onOpenCloudSettings) {
       tabs.push({
         id: "cloud",
@@ -344,6 +385,7 @@ export function VoicePickerDropdown({
     onOpenRecordMyVoice,
     onOpenCloudSettings,
     myVoices.length,
+    commercialVoices.length,
     cloudVoices.length,
     locale,
     onToggleFavorite,
@@ -362,12 +404,13 @@ export function VoicePickerDropdown({
 
   const currentTabVoices = useMemo(() => {
     if (activeTab === "myvoices") return myVoices;
+    if (activeTab === "commercial") return commercialVoices;
     if (activeTab === "cloud") return cloudVoices;
     if (activeTab === "favorites") return favoriteVoices;
     if (activeTab === "recent") return recentVoices;
     if (activeTab === "recommended") return recommendedVoices;
     return allTabVoices;
-  }, [activeTab, myVoices, cloudVoices, favoriteVoices, recentVoices, recommendedVoices, allTabVoices]);
+  }, [activeTab, myVoices, commercialVoices, cloudVoices, favoriteVoices, recentVoices, recommendedVoices, allTabVoices]);
 
   function renderVoiceRow(v: VoiceInfo, isRecommended: boolean) {
     const isSelected = v.shortName === selectedVoice;
@@ -597,6 +640,9 @@ export function VoicePickerDropdown({
                     {tab.id === "myvoices" && (
                       <Mic className="h-3 w-3 shrink-0 text-teal-500" />
                     )}
+                    {tab.id === "commercial" && (
+                      <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-500" />
+                    )}
                     {tab.id === "cloud" && (
                       <Cloud className="h-3 w-3 shrink-0 text-sky-400" />
                     )}
@@ -636,6 +682,48 @@ export function VoicePickerDropdown({
                   No matching voices
                 </div>
               )
+            ) : activeTab === "commercial" && commercialVoices.length > 0 ? (
+              <div className="space-y-2">
+                <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1.5 text-[10px] leading-relaxed text-emerald-600 dark:text-emerald-300">
+                  {locale === "zh-CN"
+                    ? "适用于 YouTube / B站分成、播客、商业视频等场景（云端请用付费套餐；克隆音色须为本人或已获授权声音）。"
+                    : "Suitable for monetized YouTube, podcasts & commercial projects (use paid API tiers; voice cloning requires consent)."}
+                </div>
+                {localIsCommercial && myVoices.length > 0 && (
+                  <div>
+                    <div className="mb-1 flex items-center justify-between px-2 text-[10px] font-semibold uppercase tracking-wide text-emerald-500">
+                      <span>
+                        {locale === "zh-CN"
+                          ? "本地可商用 (M5-TTS · Apache-2.0)"
+                          : "Local Commercial (M5-TTS · Apache-2.0)"}
+                      </span>
+                      <span className="font-mono opacity-75">
+                        {myVoices.length}
+                      </span>
+                    </div>
+                    <div className="space-y-0.5">
+                      {myVoices.map((v) =>
+                        renderVoiceRow(v, recommendedSet.has(v.shortName))
+                      )}
+                    </div>
+                  </div>
+                )}
+                {cloudVoiceGroups.map((group) => (
+                  <div key={group.provider}>
+                    <div className="mb-1 flex items-center justify-between px-2 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                      <span>{group.label}</span>
+                      <span className="font-mono opacity-75">
+                        {group.voices.length}
+                      </span>
+                    </div>
+                    <div className="space-y-0.5">
+                      {group.voices.map((v) =>
+                        renderVoiceRow(v, recommendedSet.has(v.shortName))
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
             ) : activeTab === "cloud" && cloudVoiceGroups.length > 0 ? (
               <div className="space-y-2">
                 {cloudVoiceGroups.length > 1 && (
@@ -695,20 +783,39 @@ export function VoicePickerDropdown({
                 )}
               </div>
             ) : (
-              <div className="py-6 text-center text-xs text-[var(--text-muted)] space-y-2">
-                <div>
+              <div className="py-6 text-center text-xs text-[var(--text-muted)] space-y-2 px-3">
+                <div className="leading-relaxed">
                   {activeTab === "myvoices"
                     ? locale === "zh-CN"
                       ? "还没有录制个人音色"
                       : "No personal voices recorded yet"
-                    : activeTab === "cloud"
+                    : activeTab === "commercial"
                       ? locale === "zh-CN"
-                        ? "尚未启用云端大模型音色（支持豆包 Seed TTS 3.0、ElevenLabs、MiniMax、Fish Audio、OpenAI 等）"
-                        : "No cloud TTS provider enabled yet (Doubao Seed TTS 3.0, ElevenLabs, MiniMax, Fish Audio, OpenAI)"
-                      : activeTab === "favorites"
-                        ? emptyFavoritesHint
-                        : "No matching voices"}
+                        ? "暂未启用可商用音色。微软 Edge 与本地 F5-TTS（CC-BY-NC）仅限非商用；做 YouTube/B站分成或商业项目，请安装本地 M5-TTS（Apache-2.0）或配置云端付费 API。"
+                        : "No commercial voices enabled yet. Edge TTS and local F5-TTS (CC-BY-NC) are non-commercial only. Install local M5-TTS (Apache-2.0) or configure a paid Cloud TTS provider for monetized YouTube or commercial work."
+                      : activeTab === "cloud"
+                        ? locale === "zh-CN"
+                          ? "尚未启用云端大模型音色（支持豆包 Seed TTS 3.0、ElevenLabs、MiniMax、Fish Audio、OpenAI 等）"
+                          : "No cloud TTS provider enabled yet (Doubao Seed TTS 3.0, ElevenLabs, MiniMax, Fish Audio, OpenAI)"
+                        : activeTab === "favorites"
+                          ? emptyFavoritesHint
+                          : "No matching voices"}
                 </div>
+                {activeTab === "commercial" && onOpenCloudSettings && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onOpenCloudSettings();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    {locale === "zh-CN"
+                      ? "配置可商用云端引擎"
+                      : "Configure Commercial Cloud TTS"}
+                  </button>
+                )}
                 {activeTab === "myvoices" && onOpenRecordMyVoice && (
                   <button
                     type="button"

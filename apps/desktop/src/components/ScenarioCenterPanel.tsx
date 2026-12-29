@@ -375,6 +375,23 @@ export const ScenarioCenterPanel: React.FC<ScenarioCenterPanelProps> = ({
                             </span>
                           </div>
                         </div>
+                      ) : def.kind === "blog-audio" ? (
+                        <div className="absolute inset-0">
+                          <img
+                            src="/scenarios/blog-audio-preview.jpg"
+                            alt={def.titles[locale]}
+                            className="h-full w-full object-cover object-center transition duration-300 group-hover:scale-[1.03]"
+                          />
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/25" />
+                          <div className="absolute left-3 right-3 top-3 flex items-center justify-between">
+                            <span className="rounded-full border border-blue-400/40 bg-zinc-950/75 px-2.5 py-0.5 font-mono text-[10px] font-medium text-blue-300 backdrop-blur-sm">
+                              Markdown · R2
+                            </span>
+                            <span className="rounded-full border border-white/15 bg-zinc-950/75 px-2.5 py-0.5 text-[10px] font-medium text-zinc-200 backdrop-blur-sm">
+                              {locale === "zh-CN" ? "智能清洗 · 5 框架嵌入" : "Smart Clean · 5 Embeds"}
+                            </span>
+                          </div>
+                        </div>
                       ) : (
                         <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">
                           <Sparkles className="h-6 w-6 opacity-50" />

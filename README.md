@@ -248,6 +248,31 @@ VoxFoundry/
 
 ---
 
+## Voice Engine Licenses, Commercial Use & Candidate Models
+
+> **Two separate layers to keep in mind**: VoxFoundry itself is MIT-licensed, but whether **generated audio** can be used commercially depends on **(1) Voice / Publicity Rights** (you may only clone your own voice or a voice you have explicit written permission to use — cloning someone else's voice without consent is infringement regardless of model license) and **(2) the Model / Provider License** (even when cloning your own voice, you must comply with the chosen model's commercial terms).
+
+### Commercial Use by Real-World Scenario
+
+| Use Case | Edge TTS | F5-TTS (Local) | M5-TTS (Candidate) | NeuTTS Mini 1 (Candidate) | Paid Cloud BYOK APIs |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Personal listening / study notes** (non-monetized) | ✅ OK | ✅ OK | ✅ OK | ✅ OK | ✅ OK |
+| **Monetized YouTube / Bilibili / TikTok / Podcasts**<br>(AdSense, sponsorships, affiliate/commerce) | ❌ Not recommended (unofficial endpoint, no commercial grant) | ❌ **No** (weights are `CC-BY-NC-4.0`) | ✅ **Yes** (`Apache-2.0`, no revenue cap) | ⚠️ **Revenue-capped** (free if annual revenue < USD 1M; commercial license required at ≥ USD 1M) | ✅ **Yes** (use paid tiers; note some free tiers forbid commercial use) |
+| **Paid courses / client ads / commercial games** | ❌ No | ❌ No | ✅ **Yes** | ⚠️ Free if entity revenue < USD 1M; paid license at ≥ USD 1M | ✅ **Yes** |
+
+### Integrated & Candidate Local Models (Known Trade-offs)
+
+| Model | Status | License | Footprint & CPU Speed | Known Limitations |
+| :--- | :--- | :--- | :--- | :--- |
+| **F5-TTS (MLX / PyTorch)** | ✅ Integrated | Code MIT / Weights **CC-BY-NC-4.0** | ~514 MB (MLX) / ~1.8 GB; slow on non-GPU Windows | **Non-commercial weights**; ZH/EN only (JA/KO fall back to Edge) |
+| **M5-TTS (ONNX)** | ✅ Integrated | **Apache-2.0** (commercial-friendly) | ~1.33–1.73 GB (FP32); ~1–1.5x real-time on CPU | No HF login gate, 6 languages + **Cantonese / Sichuanese**; large FP32 download, 2–3 GB RAM, occasional prosody drift on long text, ONNX supports cloning only |
+| **NeuTTS Mini 1** | 🗓️ Lightweight Candidate | **NeuTTS Open License 1.1** | **~80 MB** (Q8); ~**10x** real-time on CPU / Apple ANE | Ultra-light & fast, 9 languages, native word timings; **HF gated (user must supply own HF Token)**, no Chinese dialects, 30s per-call cap, USD 1M annual revenue commercial threshold |
+| **CosyVoice 2 / Kokoro-82M** | 🗓️ External / Alt | Apache-2.0 | CosyVoice multi-GB; Kokoro ~300 MB | CosyVoice is heavy without GPU; Kokoro has **no voice cloning** |
+
+See the full model catalog, hardware notes, and compliance guide in [docs/MODELS_AND_LICENSES.md](docs/MODELS_AND_LICENSES.md).
+
+---
+
 ## Roadmap
 
 - [x] `crates/tts-core`: Pure Rust Edge Neural TTS (Sec-MS-GEC v2) + `SentenceBoundary` aligner + SRT/VTT/JSON export
@@ -255,7 +280,7 @@ VoxFoundry/
 - [x] `packages/player`: Zero-dependency `<voxfoundry-player>` web component & standalone offline HTML export
 - [x] `apps/web-demo`: Live Demo site + GitHub Actions auto-release (`macOS` / `Windows` / `Linux` / `Android`)
 - [x] Offline local voice cloning (`F5-TTS MLX` / `F5-TTS PyTorch` / Custom HTTP endpoint) & custom pronunciation rules
-- [ ] Additional local engines (`Kokoro` / `Sherpa-ONNX`) & BYOK cloud providers (`OpenAI`, `MiniMax`, `Azure`)
+- [ ] Additional local engines (`M5-TTS ONNX` / `NeuTTS Mini 1` / `Kokoro`) & expanded license badges (see [docs/MODELS_AND_LICENSES.md](docs/MODELS_AND_LICENSES.md))
 - [ ] Direct Cloudflare R2 / S3 upload & CLI (`packages/cli`)
 
 ---

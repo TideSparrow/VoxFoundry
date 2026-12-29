@@ -370,6 +370,57 @@ export function HelpModal({ open, onClose, locale }: HelpModalProps) {
               )}
             </ul>
           </section>
+
+          {/* Section 5: Commercial Use & Voice Rights */}
+          <section
+            className="rounded-xl border p-4"
+            style={{
+              backgroundColor: "var(--bg-ctrl)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+              <ShieldCheck className="h-4 w-4 text-emerald-500" />
+              <span>
+                {isZh
+                  ? "5. 商用与版权说明（如 YouTube / B站博主、播客、商业视频）"
+                  : "5. Commercial Use & Voice Rights (YouTube, Podcasts, Client Work)"}
+              </span>
+            </div>
+            <ul className="list-disc space-y-1.5 pl-4 text-[var(--text-secondary)]">
+              {isZh ? (
+                <>
+                  <li>
+                    <strong>音色下拉框「可商用」标签页</strong>：已自动筛选出可用于盈利视频/播客/商业项目的音色（包括云端付费 API 与本地 <strong>M5-TTS Apache-2.0</strong>），自动排除不可商用的引擎。
+                  </li>
+                  <li>
+                    <strong>YouTube / B站 / 抖音开分成、接广告、带货、付费课程</strong>：推荐使用 <strong>M5-TTS（本地 Apache-2.0）</strong> 或 <strong>云端 BYOK 付费版</strong>（豆包 3.0 / ElevenLabs 付费档 / MiniMax / Fish Audio / OpenAI / Azure）。<strong>不要使用</strong>微软 Edge TTS（无商用授权）和 F5-TTS（权重为 CC-BY-NC，禁止商用）。
+                  </li>
+                  <li>
+                    <strong>个人听书 / 划词读文章 / 学习笔记（不盈利）</strong>：全部引擎均可自由使用。
+                  </li>
+                  <li>
+                    <strong>克隆自己的声音 vs 克隆他人声音</strong>：克隆<strong>本人声音</strong>且使用可商用引擎即可合法商用；但未经书面授权克隆明星、配音演员或其他博主的声音发视频，无论模型协议如何均涉嫌侵权。
+                  </li>
+                </>
+              ) : (
+                <>
+                  <li>
+                    <strong>“Commercial” tab in the Voice Picker</strong>: Automatically filters commercial-safe voices (paid Cloud BYOK APIs + local <strong>M5-TTS Apache-2.0</strong>) and excludes non-commercial engines.
+                  </li>
+                  <li>
+                    <strong>Monetized YouTube, podcasts, sponsorships & paid courses</strong>: Use <strong>M5-TTS (Apache-2.0)</strong> or <strong>paid Cloud BYOK tiers</strong> (Doubao 3.0, ElevenLabs paid, MiniMax, Fish Audio, OpenAI, Azure). Avoid Edge TTS (no commercial grant) and F5-TTS (CC-BY-NC non-commercial weights).
+                  </li>
+                  <li>
+                    <strong>Personal listening & non-monetized study</strong>: All engines are fine to use.
+                  </li>
+                  <li>
+                    <strong>Voice rights ≠ model license</strong>: Cloning your own voice with a commercial-licensed engine is safe for commercial work, whereas cloning another person&apos;s voice without consent is infringement regardless of model license.
+                  </li>
+                </>
+              )}
+            </ul>
+          </section>
         </div>
 
         {/* Footer */}

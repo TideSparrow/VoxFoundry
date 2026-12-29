@@ -7,6 +7,7 @@ import {
   Mic,
   RotateCcw,
   Search,
+  ShieldCheck,
   Square,
   Star,
   Volume2,
@@ -15,6 +16,11 @@ import {
 import type { LocaleCode } from "../i18n/locales";
 import type { DocumentBlock, VoiceInfo } from "../lib/types";
 import { isCloudVoice } from "../lib/cloudTtsBridge";
+import {
+  getActiveLocalModelId,
+  isVoiceCommercial,
+  subscribeActiveLocalModel,
+} from "../lib/voiceCommercial";
 import {
   getVoiceDisplayMeta,
   type VoiceAliasMap,
@@ -50,7 +56,7 @@ interface BlockVoicePopoverProps {
   resetToDefaultLabel: string;
 }
 
-type VoiceTab = "myvoices" | "cloud" | "favorites" | "recent" | "recommended" | "all";
+type VoiceTab = "myvoices" | "commercial" | "cloud" | "favorites" | "recent" | "recommended" | "all";
 type QuickFilter = "all" | "zh" | "en" | "ja" | "ko" | "female" | "male";
 
 function detectBlockLanguage(text: string): "ja" | "ko" | "zh" | "en" | null {
@@ -189,10 +195,30 @@ export function BlockVoicePopover({
       .slice(0, 16);
   }, [detectedLang, recommendedVoices, otherVoices]);
 
+  const [activeLocalModelId, setActiveLocalModelId] = useState<string>(() =>
+    getActiveLocalModelId()
+  );
+  useEffect(() => {
+    setActiveLocalModelId(getActiveLocalModelId());
+    return subscribeActiveLocalModel(setActiveLocalModelId);
+  }, []);
+
   const cloudVoices = useMemo(
     () => voices.filter((v) => isCloudVoice(v.shortName)),
     [voices]
   );
+
+  const commercialVoices = useMemo(() => {
+    const seen = new Set<string>();
+    const out: VoiceInfo[] = [];
+    for (const v of [...myVoices, ...cloudVoices]) {
+      if (isVoiceCommercial(v, activeLocalModelId) && !seen.has(v.shortName)) {
+        seen.add(v.shortName);
+        out.push(v);
+      }
+    }
+    return out;
+  }, [myVoices, cloudVoices, activeLocalModelId]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -228,6 +254,7 @@ export function BlockVoicePopover({
     };
     return {
       myvoices: myVoices.filter(match),
+      commercial: commercialVoices.filter(match),
       cloud: cloudVoices.filter(match),
       favorites: favoriteVoices.filter(match),
       recent: recentVoices.filter(match),
@@ -236,6 +263,7 @@ export function BlockVoicePopover({
     };
   }, [
     myVoices,
+    commercialVoices,
     cloudVoices,
     favoriteVoices,
     recentVoices,
@@ -270,6 +298,8 @@ export function BlockVoicePopover({
     switch (activeTab) {
       case "myvoices":
         return filtered.myvoices;
+      case "commercial":
+        return filtered.commercial;
       case "cloud":
         return filtered.cloud;
       case "favorites":
@@ -310,6 +340,11 @@ export function BlockVoicePopover({
           },
         ]
       : []),
+    {
+      id: "commercial" as const,
+      label: locale === "zh-CN" ? "可商用" : "Commercial",
+      count: commercialVoices.length,
+    },
     ...(cloudVoices.length > 0
       ? [
           {
@@ -482,6 +517,9 @@ export function BlockVoicePopover({
                 {tab.id === "myvoices" && (
                   <Mic className="h-2.5 w-2.5 shrink-0 text-teal-400" />
                 )}
+                {tab.id === "commercial" && (
+                  <ShieldCheck className="h-2.5 w-2.5 shrink-0 text-emerald-500" />
+                )}
                 {tab.id === "favorites" && (
                   <Star
                     className={`h-2.5 w-2.5 shrink-0 ${
@@ -543,10 +581,14 @@ export function BlockVoicePopover({
       {/* Voice list */}
       <div className="max-h-60 overflow-y-auto p-1.5">
         {activeList.length === 0 ? (
-          <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
-            {activeTab === "favorites" && !query.trim()
-              ? emptyFavoritesHint
-              : "—"}
+          <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)] leading-relaxed">
+            {activeTab === "commercial" && !query.trim()
+              ? locale === "zh-CN"
+                ? "暂未启用可商用音色。请安装本地 M5-TTS (Apache-2.0) 或配置云端付费 API。"
+                : "No commercial voices enabled. Install M5-TTS (Apache-2.0) or configure a paid Cloud TTS provider."
+              : activeTab === "favorites" && !query.trim()
+                ? emptyFavoritesHint
+                : "—"}
           </div>
         ) : (
           activeList.map((v) => {

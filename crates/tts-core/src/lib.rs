@@ -264,12 +264,24 @@ where
                     return (hash, Err(TtsError::Cancelled));
                 }
                 let res = if is_local_voice(&req.voice) {
-                    if let Some((_lang, fallback_voice)) =
-                        detect_local_unsupported_language(&req.text)
-                    {
-                        let mut fallback_req = req.clone();
-                        fallback_req.voice = fallback_voice.to_string();
-                        TtsEngine::synthesize(client, &fallback_req).await
+                    let local_supports_multilingual = local_ctx
+                        .is_some_and(|ctx| ctx.model_id == "m5-tts-onnx");
+                    if !local_supports_multilingual {
+                        if let Some((_lang, fallback_voice)) =
+                            detect_local_unsupported_language(&req.text)
+                        {
+                            let mut fallback_req = req.clone();
+                            fallback_req.voice = fallback_voice.to_string();
+                            TtsEngine::synthesize(client, &fallback_req).await
+                        } else {
+                            match local_ctx {
+                                Some(ctx) => local_client_ref.synthesize(ctx, &req).await,
+                                None => Err(TtsError::InvalidRequest(format!(
+                                    "Voice '{}' requires the Local Voice engine. Please enable and start it in Settings -> Local Voice & Clone.",
+                                    req.voice
+                                ))),
+                            }
+                        }
                     } else {
                         match local_ctx {
                             Some(ctx) => local_client_ref.synthesize(ctx, &req).await,

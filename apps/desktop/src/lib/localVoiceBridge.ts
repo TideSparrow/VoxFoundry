@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "./ttsBridge";
+import { setActiveLocalModelId } from "./voiceCommercial";
 import type {
   LocalEngineStatus,
   LocalHardwareInfo,
@@ -37,13 +38,23 @@ export async function detectLocalHardwareBridge(): Promise<LocalHardwareInfo | n
 
 export async function getLocalVoiceConfigBridge(): Promise<LocalVoiceConfig | null> {
   if (!isTauriRuntime()) return null;
-  return invoke<LocalVoiceConfig>("get_local_voice_config");
+  const cfg = await invoke<LocalVoiceConfig>("get_local_voice_config");
+  if (cfg?.activeModelId) {
+    setActiveLocalModelId(cfg.activeModelId);
+  }
+  return cfg;
 }
 
 export async function updateLocalVoiceConfigBridge(
   config: LocalVoiceConfig
 ): Promise<LocalVoiceConfig> {
-  return invoke<LocalVoiceConfig>("update_local_voice_config", { config });
+  const saved = await invoke<LocalVoiceConfig>("update_local_voice_config", {
+    config,
+  });
+  if (saved?.activeModelId) {
+    setActiveLocalModelId(saved.activeModelId);
+  }
+  return saved;
 }
 
 export async function listLocalModelsBridge(): Promise<LocalModelInfo[]> {
@@ -90,6 +101,7 @@ export async function testLocalTtsEndpointBridge(
 
 export async function listLocalVoicesBridge(): Promise<LocalVoiceProfile[]> {
   if (!isTauriRuntime()) return [];
+  void getLocalVoiceConfigBridge().catch(() => {});
   return invoke<LocalVoiceProfile[]>("list_local_voices");
 }
 

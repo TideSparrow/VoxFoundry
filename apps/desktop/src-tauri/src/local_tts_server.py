@@ -30,7 +30,9 @@ _MODEL_LOCK = threading.Lock()
 _INFER_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx-infer")
 _F5_MLX_INSTANCE = None
 _F5_TORCH_INSTANCE = None
+_M5_ONNX_INSTANCE = None
 _REF_AUDIO_CACHE: dict[str, tuple[float, object]] = {}
+_M5_REF_CODES_CACHE: dict[str, tuple[float, object]] = {}
 
 
 def wav_duration_secs(wav_path: str) -> float:
@@ -346,6 +348,212 @@ def synthesize_f5_tts_torch(text: str, ref_audio: str, ref_text: str, speed: flo
         )
 
 
+_M5_ONNX_FILES = [
+    "manifest.json",
+    "tokenizer.json",
+    "text_embeddings.npy",
+    "audio_embeddings.npy",
+    "backbone.onnx",
+    "depth_frame.onnx",
+    "codec_encoder.onnx",
+    "codec_decoder_cached.onnx",
+    "codec_cached.json",
+    "codec_identity.json",
+]
+
+
+def _detect_m5_lang(text: str) -> str:
+    jp = sum(1 for ch in text if "\u3040" <= ch <= "\u30ff")
+    if jp >= 2:
+        return "Japanese"
+    ko = sum(1 for ch in text if "\uac00" <= ch <= "\ud7af" or "\u1100" <= ch <= "\u11ff")
+    if ko >= 2:
+        return "Korean"
+    zh = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
+    if zh >= 1:
+        return "Chinese"
+    return "English"
+
+
+class _M5OnnxRuntime:
+    """Minimal standalone FP32 ONNX runtime for ASLP-lab/M5-TTS-50M-ONNX (cached codec mode)."""
+
+    def __init__(self, threads: int = 4) -> None:
+        from pathlib import Path
+        import numpy as np
+        import onnxruntime as ort
+        from huggingface_hub import snapshot_download
+        from tokenizers import Tokenizer
+
+        root = Path(
+            snapshot_download(
+                "ASLP-lab/M5-TTS-50M-ONNX",
+                allow_patterns=_M5_ONNX_FILES,
+            )
+        )
+        self.meta = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        self.sample_rate = int(self.meta["sample_rate"])
+        self.codec_meta = json.loads((root / "codec_cached.json").read_text(encoding="utf-8"))
+
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = max(1, min(threads, os.cpu_count() or 4))
+        options.inter_op_num_threads = 1
+        options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        options.add_session_config_entry("session.inter_op.allow_spinning", "0")
+        providers = ["CPUExecutionProvider"]
+
+        self.sessions = {
+            "backbone": ort.InferenceSession(str(root / "backbone.onnx"), sess_options=options, providers=providers),
+            "depth_frame": ort.InferenceSession(str(root / "depth_frame.onnx"), sess_options=options, providers=providers),
+            "codec_encoder": ort.InferenceSession(str(root / "codec_encoder.onnx"), sess_options=options, providers=providers),
+            "codec_decoder": ort.InferenceSession(str(root / "codec_decoder_cached.onnx"), sess_options=options, providers=providers),
+        }
+        self.text_embeddings = np.load(root / "text_embeddings.npy", mmap_mode="r", allow_pickle=False)
+        self.audio_embeddings = np.load(root / "audio_embeddings.npy", mmap_mode="r", allow_pickle=False)
+        self.tokenizer = Tokenizer.from_file(str(root / "tokenizer.json"))
+        self.offsets = np.arange(16) * 2051
+
+    def encode_reference_cached(self, ref_audio_path: str):
+        from math import gcd
+        import numpy as np
+        import soundfile as sf
+        from scipy.signal import resample_poly
+
+        mtime = os.path.getmtime(ref_audio_path)
+        cached = _M5_REF_CODES_CACHE.get(ref_audio_path)
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
+
+        audio, sr = sf.read(ref_audio_path, dtype="float32")
+        if audio.ndim == 2:
+            audio = audio.mean(axis=1)
+        if sr != self.sample_rate:
+            divisor = gcd(sr, self.sample_rate)
+            audio = resample_poly(audio, self.sample_rate // divisor, sr // divisor).astype(np.float32)
+        audio = audio / (np.max(np.abs(audio)) + 1e-8)
+        threshold = 0.02 if len(audio) > 10 * self.sample_rate else 0.015
+        speech = np.flatnonzero(np.abs(audio) > threshold)
+        if len(speech):
+            cuts = np.flatnonzero(np.diff(speech) > int(0.15 * self.sample_rate))
+            starts = np.r_[speech[0], speech[cuts + 1]]
+            final_end = speech[-1] + 1 if len(audio) - speech[-1] - 1 >= int(0.15 * self.sample_rate) else len(audio)
+            ends = np.r_[speech[cuts] + 1, final_end]
+            audio = np.concatenate([audio[max(0, a - 1200):min(len(audio), b + 1200)] for a, b in zip(starts, ends)])
+        audio = np.ascontiguousarray(audio, dtype=np.float32)
+
+        codes = self.sessions["codec_encoder"].run(None, {"audio": audio[None]})[0]
+        codes = codes[0, :, :int(np.ceil(len(audio) / self.meta["hop_length"]))].T.copy()
+        _M5_REF_CODES_CACHE[ref_audio_path] = (mtime, codes)
+        return codes
+
+    def infer_chunk(self, text: str, prompt_codes, prompt_text: str, lang: str, max_frames: int = 450):
+        import numpy as np
+
+        sentence = (
+            "<|caption_begin|><|caption_end|><|accent_begin|><|accent_end|>"
+            "<|speaker_start|>None<|speaker_end|>"
+            f"<|lang_begin|>{lang}<|lang_end|>{prompt_text.strip()}{text.strip()}"
+        )
+        ids = np.array(self.tokenizer.encode(sentence).ids)
+        prefix = self.audio_embeddings[prompt_codes + 1 + self.offsets].sum(axis=1)
+        hidden = np.concatenate((self.text_embeddings[ids], prefix), axis=0)[None]
+        max_seq = int(self.meta["max_sequence"])
+        budget = min(max_frames, max(32, max_seq - hidden.shape[1] - 2))
+        past = np.empty((self.meta["layers"], 2, 1, self.meta["kv_heads"], 0, self.meta["head_dim"]), np.float32)
+        positions = np.arange(hidden.shape[1], dtype=np.int64)[None]
+
+        rng = np.random.default_rng(1234)
+        generated = []
+        for index in range(budget):
+            last, past = self.sessions["backbone"].run(
+                None, {"hidden": hidden, "positions": positions, "past": past}
+            )
+            noise = rng.exponential(size=(16, 1, self.meta["audio_vocab"])).astype(np.float32)
+            noise = np.maximum(noise, np.finfo(np.float32).tiny)
+            codes, hidden = self.sessions["depth_frame"].run(
+                None,
+                {
+                    "hidden": last,
+                    "noise": noise,
+                    "allow_eos": np.array([index > self.meta["min_frames"]]),
+                },
+            )
+            if np.all(codes == 0):
+                break
+            generated.append(np.clip(codes[0] - 1, 0, 2047))
+            positions = positions[:, -1:] + 1
+
+        if not generated:
+            return np.zeros(int(self.sample_rate * 0.1), dtype=np.float32)
+
+        gen_arr = np.stack(generated).astype(np.int64)
+        all_codes = np.concatenate((prompt_codes, gen_arr), axis=0)
+
+        meta = self.codec_meta
+        codec_offset = 0
+        codec_past = np.zeros((meta["layers"], 2, 1, meta["kv_heads"], 0, meta["head_dim"]), np.float32)
+        codec_states = [np.zeros(spec["shape"], np.float32) for spec in meta["states"]]
+        pcm_parts = []
+        for i in range(0, len(all_codes), 32):
+            sub = np.ascontiguousarray(all_codes[i:i + 32].T[None], dtype=np.int64)
+            feed = dict(
+                zip(
+                    meta["inputs"],
+                    [sub, np.array([codec_offset], np.int64), codec_past, *codec_states],
+                )
+            )
+            pcm, codec_past, *codec_states = self.sessions["codec_decoder"].run(None, feed)
+            codec_offset += sub.shape[-1]
+            pcm_parts.append(pcm.reshape(-1))
+
+        full_pcm = np.concatenate(pcm_parts)
+        trimmed = full_pcm[len(prompt_codes) * self.meta["hop_length"]:]
+        if len(trimmed) > 2400:
+            trimmed = trimmed[:-2400]
+        return np.ascontiguousarray(trimmed, dtype=np.float32)
+
+
+def get_cached_m5_onnx() -> _M5OnnxRuntime:
+    global _M5_ONNX_INSTANCE
+    if _M5_ONNX_INSTANCE is None:
+        _M5_ONNX_INSTANCE = _M5OnnxRuntime(threads=4)
+    return _M5_ONNX_INSTANCE
+
+
+def synthesize_m5_tts_onnx(text: str, ref_audio: str, ref_text: str, speed: float, out_wav: str) -> None:
+    import numpy as np
+    import soundfile as sf
+
+    with _MODEL_LOCK:
+        runtime = get_cached_m5_onnx()
+        prompt_codes = runtime.encode_reference_cached(ref_audio)
+        norm_ref = normalize_chinese_numbers(ref_text) if _detect_m5_lang(ref_text) == "Chinese" else ref_text
+        chunks = split_cjk_en_sentences(text, max_chars=100)
+        waves = []
+        for chunk in chunks:
+            lang = _detect_m5_lang(chunk)
+            norm_chunk = normalize_chinese_numbers(chunk) if lang == "Chinese" else chunk
+            pcm = runtime.infer_chunk(norm_chunk, prompt_codes, norm_ref, lang=lang)
+            if len(pcm) > 0:
+                waves.append(pcm)
+        full_wave = np.concatenate(waves) if len(waves) > 1 else (waves[0] if waves else np.zeros(2400, dtype=np.float32))
+        if abs(speed - 1.0) > 0.03:
+            raw_wav = out_wav + ".raw.wav"
+            sf.write(raw_wav, full_wave, runtime.sample_rate)
+            clamped = max(0.5, min(2.0, speed))
+            res = subprocess.run(
+                [FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error", "-i", raw_wav, "-filter:a", f"atempo={clamped:.3f}", out_wav],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode != 0:
+                sf.write(out_wav, full_wave, runtime.sample_rate)
+        else:
+            sf.write(out_wav, full_wave, runtime.sample_rate)
+
+
 def run_synthesis(model_id: str, text: str, ref_audio: str, ref_text: str, speed: float) -> tuple[bytes, float]:
     # Always execute MLX / GPU inference on a single dedicated worker thread so
     # thread-local Metal GPU streams (Stream(gpu, 0)) remain valid across requests.
@@ -362,7 +570,9 @@ def _run_synthesis_on_worker(model_id: str, text: str, ref_audio: str, ref_text:
         out_wav = os.path.join(tmp, "out.wav")
         out_mp3 = os.path.join(tmp, "out.mp3")
 
-        if model_id == "f5-tts-mlx":
+        if model_id == "m5-tts-onnx":
+            synthesize_m5_tts_onnx(text, ref_audio, ref_text, speed, out_wav)
+        elif model_id == "f5-tts-mlx":
             synthesize_f5_tts_mlx(text, ref_audio, ref_text, speed, out_wav)
         elif model_id == "f5-tts":
             synthesize_f5_tts_torch(text, ref_audio, ref_text, speed, out_wav)

@@ -555,11 +555,39 @@ export function LocalVoiceSettingsPanel({
                         {isZh ? "推荐" : "Recommended"}
                       </span>
                     )}
+                    {m.commercialTier === "commercial" ? (
+                      <span className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-500 dark:text-emerald-400">
+                        {isZh
+                          ? `可商用 · ${m.licenseName ?? "Apache-2.0"}`
+                          : `Commercial · ${m.licenseName ?? "Apache-2.0"}`}
+                      </span>
+                    ) : m.commercialTier === "non_commercial" ? (
+                      <span className="rounded-md border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                        {isZh
+                          ? `仅限非商用 · ${m.licenseName ?? "CC-BY-NC"}`
+                          : `Non-Commercial · ${m.licenseName ?? "CC-BY-NC"}`}
+                      </span>
+                    ) : m.licenseName ? (
+                      <span className={tagPillCls}>{m.licenseName}</span>
+                    ) : null}
                     <span className={tagPillCls}>{m.sizeLabel}</span>
                   </div>
                   <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
                     {isZh ? m.descriptionZh : m.descriptionEn}
                   </p>
+                  {(m.licenseNoteZh || m.licenseNoteEn) && (
+                    <p
+                      className={`text-[10px] leading-relaxed ${
+                        m.commercialTier === "commercial"
+                          ? "text-emerald-600 dark:text-emerald-400/90"
+                          : m.commercialTier === "non_commercial"
+                            ? "text-amber-600 dark:text-amber-400/90"
+                            : "text-[var(--text-muted)]"
+                      }`}
+                    >
+                      {isZh ? m.licenseNoteZh : m.licenseNoteEn}
+                    </p>
+                  )}
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                     {(isZh ? m.tagsZh : m.tagsEn).map((tag) => (
                       <span key={tag} className={tagPillCls}>

@@ -3,6 +3,27 @@
 All notable changes to **VoxFoundry** (formerly *Text to Voice Studio*) are documented here.
 The GitHub Release workflow automatically reads the matching `## vX.Y.Z` section from this file when publishing a release.
 
+## v1.5.0
+
+### What's Changed
+- **Scenario · Blog Audio Studio (`BlogAudioStudio` + `blogAudioCleaner`)**:
+  - Launched **Blog Audio Studio** inside Scenario Center with smart Markdown article cleaning (stripping code blocks, tables, frontmatter, and link clutter), chapter/segment preview, synced audio player, one-click R2/S3 upload, and ready-to-copy embed snippets for popular blog frameworks (Astro, Next.js, Hugo, Hexo, WordPress, plain HTML).
+- **M5-TTS (ONNX) Commercial-Friendly Local Voice Engine**:
+  - Integrated `ASLP-lab/M5-TTS-50M-ONNX` (**Apache-2.0**, commercial-friendly, no HF login gate, CPU-only without PyTorch/GPU) into the managed local voice engine (`local_voice.rs`, `local_tts_server.py`, `tts-core`).
+  - Downloads only the cached streaming ONNX bundle (~1.33 GB, skipping the redundant 435 MB non-cached decoder), supports 6 languages (ZH/EN/JA/KO/DE/FR) + Cantonese & Sichuanese dialects, and bypasses Edge fallback for Japanese/Korean when active.
+- **Commercial ("可商用") Voice Picker Tab & License Compliance Guide**:
+  - Added a dedicated **Commercial** tab (`ShieldCheck`) to both `VoicePickerDropdown` and `BlockVoicePopover` across all studios, automatically listing paid Cloud BYOK voices and local voices when backed by a commercial-licensed model (`M5-TTS Apache-2.0`), while excluding non-commercial engines (`Edge TTS`, `F5-TTS CC-BY-NC`).
+  - Added color-coded license badges (`Apache-2.0 · Commercial` / `CC-BY-NC-4.0 · Non-Commercial`) on local model cards, a real-world commercial compliance guide (YouTube, Bilibili, podcasts, client work, voice rights vs. model license) inside `HelpModal`, and a full model & license catalog in `docs/MODELS_AND_LICENSES.md` and the READMEs.
+
+### 更新说明
+- **场景工作台 · 博客有声文章工坊（`BlogAudioStudio`）上线**：
+  - 在「场景中心」新增独立博客有声文章工作台：支持 Markdown 博文智能清洗（过滤代码块、表格、Frontmatter 与冗余链接）、分段试听与同步播放、一键上传 R2/S3 以及 Astro / Next.js / Hugo / Hexo / WordPress / 纯 HTML 嵌入代码一键复制。
+- **新增 M5-TTS（ONNX）本地可商用多语种语音克隆引擎**：
+  - 集成 `ASLP-lab/M5-TTS-50M-ONNX`（**Apache-2.0 可自由商用**、免 HF 登录、纯 CPU 无需显卡与 PyTorch），支持中/英/日/韩/德/法 6 语种与粤语/四川话，安装时自动跳过冗余解码器（精简至约 1.33 GB），启用后日/韩文段落直接本地合成不再回退 Edge。
+- **音色下拉框新增「可商用」Tab 与模型协议合规说明**：
+  - 在主音色下拉框与段落快捷音色弹窗中统一新增 **「可商用」** 标签页，自动筛选云端付费 API 与可商用本地模型（M5-TTS），排除非商用引擎（Edge TTS、F5-TTS CC-BY-NC）。
+  - 在本地模型设置卡片增加协议徽章（`可商用 · Apache-2.0` / `仅限非商用 · CC-BY-NC-4.0`），并在帮助弹窗、`docs/MODELS_AND_LICENSES.md` 与双语 README 中补充 YouTube / B站 / 抖音博主、播客、商业项目场景举例及“声音权 ≠ 模型协议”说明。
+
 ## v1.4.1
 
 ### What's Changed
