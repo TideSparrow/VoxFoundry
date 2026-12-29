@@ -94,4 +94,5 @@ Publicado bajo [MIT License](LICENSE). Si VoxFoundry te ahorra tiempo, puedes [i
 
 - [Browser Game Hub](https://browsergamehub.net/?utm_source=voxfoundry&utm_medium=referral&utm_campaign=github_readme&utm_content=es): Juega gratis en el navegador sin descargas.
 - [BlockGames](https://freeblockgames.com/?utm_source=voxfoundry&utm_medium=referral&utm_campaign=github_readme&utm_content=es): Juega gratis a puzles de bloques, arena, rompeladrillos y mundos voxel 3D en tu navegador.
+- [World Night Ride](https://worldnightride.online/?utm_source=voxfoundry&utm_medium=referral&utm_campaign=github_readme&utm_content=es): Conduce gratis de noche por 7 ciudades reales de OpenStreetMap (Taipéi, Hong Kong, Bangkok, Shanghái, Kuala Lumpur, Seúl y Londres) directamente en tu navegador.
 - [Shadowing English](https://github.com/TideSparrow/shadowing-english): App multiplataforma para practicar inglés con shadowing y subtítulos.

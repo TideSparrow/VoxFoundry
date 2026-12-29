@@ -276,4 +276,5 @@ If VoxFoundry saves you time, consider [buying me a coffee](https://buymeacoffee
 
 - [Browser Game Hub](https://browsergamehub.net/?utm_source=voxfoundry&utm_medium=referral&utm_campaign=github_readme&utm_content=en): Play free browser games instantly with no downloads.
 - [BlockGames](https://freeblockgames.com/?utm_source=voxfoundry&utm_medium=referral&utm_campaign=github_readme&utm_content=en): Play free online block puzzles, falling sand, brick breakers, and 3D voxel games in your browser.
+- [World Night Ride](https://worldnightride.online/?utm_source=voxfoundry&utm_medium=referral&utm_campaign=github_readme&utm_content=en): Cruise 7 real OpenStreetMap cities at night (Taipei, Hong Kong, Bangkok, Shanghai, Kuala Lumpur, Seoul, and London) free in your browser with no downloads.
 - [Shadowing English](https://github.com/TideSparrow/shadowing-english): Cross-platform English shadowing and subtitle practice app.

@@ -94,4 +94,5 @@ pnpm tauri:dev
 
 - [Browser Game Hub](https://browsergamehub.net/?utm_source=voxfoundry&utm_medium=referral&utm_campaign=github_readme&utm_content=ja)：インストール不要ですぐ遊べる無料ブラウザゲーム集。
 - [BlockGames](https://freeblockgames.com/?utm_source=voxfoundry&utm_medium=referral&utm_campaign=github_readme&utm_content=ja)：ブロックパズル、ブロック崩し、3Dボクセルなどをブラウザでそのまま遊べる無料ゲーム集。
+- [World Night Ride](https://worldnightride.online/?utm_source=voxfoundry&utm_medium=referral&utm_campaign=github_readme&utm_content=ja)：実在する7都市（台北・香港・バンコク・上海・クアラルンプール・ソウル・ロンドン）の夜の街をOpenStreetMapベースでドライブできる無料ブラウザゲーム。
 - [Shadowing English](https://github.com/TideSparrow/shadowing-english)：クロスプラットフォーム対応の英語シャドーイング＆字幕学習アプリ。
