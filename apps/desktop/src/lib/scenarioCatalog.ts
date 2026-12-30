@@ -145,6 +145,31 @@ export const SCENARIO_CATALOG: ScenarioDefinition[] = [
       fr: "Nettoyage Markdown intelligent · Aperçu intégré · Embed 5 frameworks et Cloudflare R2",
     },
   },
+  {
+    kind: "shadowing",
+    category: "learning",
+    tier: 2,
+    exportProfile: "shadowing:dual:0.80:gap:1.00:Level%20C1",
+    accent: "#6366f1",
+    targetVersion: "v1.6.0",
+    ready: true,
+    titles: {
+      en: "Language Shadowing & Listening Studio",
+      "zh-CN": "外语精听与影子跟读",
+      ja: "外国語精聴＆シャドーイング",
+      ko: "외국어 정청 & 쉐도잉 스튜디오",
+      es: "Estudio de Shadowing e Idiomas",
+      fr: "Studio Shadowing & Écoute Langues",
+    },
+    subtitles: {
+      en: "0.8x slow → shadowing pause → 1.0x normal · A-B loop · Offline mobile point-to-read HTML",
+      "zh-CN": "三段式跟读节奏条（0.8x 慢速 → 等长留白 → 1.0x 常速）· A-B 单句循环 · 手机离线点读 HTML",
+      ja: "0.8倍速→シャドーイング間隔→1.0倍速 · A-Bリピート · スマホオフライン点読HTML出力",
+      ko: "0.8x 느린 속도→쉐도잉 공백→1.0x 정상 속도 · A-B 반복 · 모바일 오프라인 학습 HTML",
+      es: "0.8x lento → pausa de shadowing → 1.0x normal · Bucle A-B · HTML móvil sin conexión",
+      fr: "0.8x lent → pause shadowing → 1.0x normal · Boucle A-B · HTML mobile hors-ligne",
+    },
+  },
 ];
 
 export function getReadyScenarios(): ScenarioDefinition[] {

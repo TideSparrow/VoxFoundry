@@ -3,6 +3,20 @@
 All notable changes to **VoxFoundry** (formerly *Text to Voice Studio*) are documented here.
 The GitHub Release workflow automatically reads the matching `## vX.Y.Z` section from this file when publishing a release.
 
+## v1.6.0
+
+### What's Changed
+- **Scenario 5 · Language Shadowing & Listening Studio (`LanguageShadowingStudio` + `languageShadowing`)**:
+  - Launched VoxFoundry's dedicated **Language Shadowing & Listening Studio** inside Scenario Center (fully isolated from **My Documents**, persisted under `scenarios/shadowing/<id>.json`), complete with an out-of-the-box bilingual starter pack (`Tech English Day 08 · Level C1`) and a **Smart Bilingual Importer** (`Foreign || Translation`, tab-separated, paired paragraphs, or alternating lines).
+  - Built an interactive **Three-Stage Shadowing Rhythm Bar** (`0.8x Slow` → `Equal-Length Shadowing Pause` with `0.8x / 1.0x / 1.2x / 1.5x` multiplier → `1.0x Normal`), **A-B Single-Sentence Loop**, interactive A-B waveform bounds, focus-word highlighting, difficult-sentence bookmarking & filtering, and incremental per-sentence SHA-256 cache reuse across Edge, Local Voice Cloning, and BYOK Cloud engines.
+  - Added a live **Offline Mobile Point-to-Read Preview (`standalone.html`)** with blind-listening translation blur toggle, plus one-click export of **Stitched Shadowing MP3 + Bilingual SRT** (using pure-Rust frame-level silence insertion) and **Zero-CDN Offline Mobile HTML (`standalone.html`)** across all 6 UI locales (`en`, `zh-CN`, `ja`, `ko`, `es`, `fr`).
+
+### 更新说明
+- **场景 5 · 外语精听与影子跟读工作台（`LanguageShadowingStudio`）正式上线**：
+  - 在「场景中心」新增独立全屏 **外语精听与影子跟读工作台**（与「我的文档」完全隔离，独立存储于 `scenarios/shadowing/<id>.json`），内置开箱即用的双语精听示例包（`科技英语精听 Day 08 · Level C1`）及 **智能双语批量导入**（支持 `||`、Tab、空行双语段与中英交替行）。
+  - 中央双语学习卡片内置 **三段式跟读节奏条**（`0.8x 慢速 → 等长跟读留白（支持 0.8x / 1.0x / 1.2x / 1.5x 倍率）→ 1.0x 常速`）、**A-B 单句循环**、可交互 A-B 波形区间、重点词高亮、难句收藏筛选，全面兼容 Edge、本地离线声音克隆与 BYOK 云端引擎，修改单句仅局部重合成并命中 SHA-256 缓存。
+  - 右侧实时预览 **手机端离线点读页（`standalone.html`）**（支持盲听译文遮罩），底部支持一键导出 **精听 MP3 + 双语字幕 SRT**（纯 Rust 帧级静音拼接）与 **零 CDN 手机离线点读 HTML**，并补齐 6 国语言完整 i18n。
+
 ## v1.5.1
 
 ### What's Changed

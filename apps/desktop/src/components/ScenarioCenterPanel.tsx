@@ -392,6 +392,23 @@ export const ScenarioCenterPanel: React.FC<ScenarioCenterPanelProps> = ({
                             </span>
                           </div>
                         </div>
+                      ) : def.kind === "shadowing" ? (
+                        <div className="absolute inset-0">
+                          <img
+                            src="/scenarios/shadowing-preview.jpg"
+                            alt={def.titles[locale]}
+                            className="h-full w-full object-cover object-center transition duration-300 group-hover:scale-[1.03]"
+                          />
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/25" />
+                          <div className="absolute left-3 right-3 top-3 flex items-center justify-between">
+                            <span className="rounded-full border border-indigo-400/40 bg-zinc-950/75 px-2.5 py-0.5 font-mono text-[10px] font-medium text-indigo-300 backdrop-blur-sm">
+                              0.8x → Gap → 1.0x
+                            </span>
+                            <span className="rounded-full border border-emerald-400/35 bg-zinc-950/75 px-2.5 py-0.5 text-[10px] font-medium text-emerald-300 backdrop-blur-sm">
+                              {locale === "zh-CN" ? "A-B 循环 · 离线点读" : "A-B Loop · Offline HTML"}
+                            </span>
+                          </div>
+                        </div>
                       ) : (
                         <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">
                           <Sparkles className="h-6 w-6 opacity-50" />

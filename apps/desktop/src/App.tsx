@@ -97,6 +97,7 @@ import { PodcastMultitrackStudio } from "./components/PodcastMultitrackStudio";
 import { VideoDubbingStudio } from "./components/VideoDubbingStudio";
 import { ShortVideoStudio } from "./components/ShortVideoStudio";
 import { BlogAudioStudio } from "./components/BlogAudioStudio";
+import { LanguageShadowingStudio } from "./components/LanguageShadowingStudio";
 import {
   getScenarioDefinition,
   type ScenarioDefinition,
@@ -6487,6 +6488,40 @@ export default function App() {
                 }}
                 onOpenStorageSettings={() => {
                   setSettingsInitialSection("storage");
+                  setSettingsOpen(true);
+                }}
+                defaultVoice={selectedVoice}
+                defaultRate={rate}
+                defaultPitch={pitch}
+                defaultExportDir={defaultExportDir || undefined}
+                initialProjectId={activeScenarioRoute.projectId}
+                onBack={closeScenarioModalSmoothly}
+                onSaveAsDocument={handleSaveScenarioAsDocument}
+              />
+            )}
+            {activeScenarioRoute.def.kind === "shadowing" && (
+              <LanguageShadowingStudio
+                locale={locale}
+                t={t}
+                isDark={isDark}
+                inTauri={inTauri}
+                allVoices={allVoices}
+                myVoices={myVoiceInfos}
+                favoriteVoices={favoriteVoices}
+                favoriteVoiceIds={favoriteVoiceSet}
+                recentVoices={recentVoices}
+                recommendedVoices={recommendedVoices}
+                otherVoices={otherVoices}
+                voiceAliases={voiceAliases}
+                loadingPreviewVoice={loadingPreviewVoice}
+                playingPreviewVoice={playingPreviewVoice}
+                onPreviewVoice={(v) => void handlePreviewVoice(v)}
+                onToggleFavoriteVoice={toggleFavoriteVoice}
+                onOpenRecordMyVoice={
+                  inTauri ? () => setRecordMyVoiceOpen(true) : undefined
+                }
+                onOpenCloudSettings={() => {
+                  setSettingsInitialSection("cloudtts");
                   setSettingsOpen(true);
                 }}
                 defaultVoice={selectedVoice}
