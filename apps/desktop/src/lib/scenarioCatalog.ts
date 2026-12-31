@@ -170,6 +170,31 @@ export const SCENARIO_CATALOG: ScenarioDefinition[] = [
       fr: "0.8x lent → pause shadowing → 1.0x normal · Boucle A-B · HTML mobile hors-ligne",
     },
   },
+  {
+    kind: "audiobook",
+    category: "learning",
+    tier: 2,
+    exportProfile: "audiobook:split:dialogue:1.00:1.00:420:30:VoxFoundry:Novel:TXT",
+    accent: "#14b8a6",
+    targetVersion: "v1.6.1",
+    ready: true,
+    titles: {
+      en: "Audiobook & Long-Form Studio",
+      "zh-CN": "小说 / 长文转有声书",
+      ja: "小説・長文オーディオブック",
+      ko: "소설 / 장문 오디오북 스튜디오",
+      es: "Estudio de Audiolibros y Novelas",
+      fr: "Studio Livres Audio & Romans",
+    },
+    subtitles: {
+      en: "Auto chapter split · Narrator/dialogue voice split · Chapter MP3 batch & offline Android resume player",
+      "zh-CN": "自动按「第X章」拆章 · 旁白与引号对话分音色 · 按章导出 MP3 与手机断点续播/定时停止离线包",
+      ja: "自動章分割・ナレーション/セリフ話者切替・章別MP3書き出し＆スマホオフライン再生HTML",
+      ko: "자동 챕터 분할 · 내레이션/따옴표 대사 자동 화자 전환 · 챕터별 MP3 및 모바일 오프라인 플레이어",
+      es: "División automática por capítulos · Voz narrador/diálogo · MP3 por capítulo y reproductor móvil offline",
+      fr: "Découpage auto par chapitres · Voix narrateur/dialogue · MP3 par chapitre et lecteur mobile hors-ligne",
+    },
+  },
 ];
 
 export function getReadyScenarios(): ScenarioDefinition[] {

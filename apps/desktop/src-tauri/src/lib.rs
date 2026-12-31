@@ -565,6 +565,39 @@ async fn export_short_video_bundle(
 }
 
 #[tauri::command]
+async fn export_audiobook_chapters(
+    app: tauri::AppHandle,
+    input: scenarios::ExportAudiobookChaptersInput,
+) -> Result<scenarios::ExportAudiobookChaptersResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let base_dir = input
+            .output_dir
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| app.path().download_dir().ok())
+            .or_else(|| {
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                {
+                    app.path().desktop_dir().ok()
+                }
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                {
+                    None
+                }
+            })
+            .or_else(|| app.path().app_data_dir().ok())
+            .ok_or_else(|| "Could not determine export folder.".to_string())?;
+        let safe_folder =
+            scenarios::sanitize_unicode_filename(&input.folder_name, "voxfoundry-audiobook");
+        let target_dir = base_dir.join(safe_folder);
+        scenarios::export_audiobook_chapters_to_dir(&target_dir, &input)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
 async fn preview_voice(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -2356,7 +2389,8 @@ pub fn run() {
             export_split_mp3_batch,
             export_podcast_master_audio,
             assemble_short_video_audio,
-            export_short_video_bundle
+            export_short_video_bundle,
+            export_audiobook_chapters
         ])
         .build(tauri::generate_context!())
         .expect("error while building VoxFoundry")

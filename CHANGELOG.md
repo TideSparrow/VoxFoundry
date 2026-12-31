@@ -3,6 +3,20 @@
 All notable changes to **VoxFoundry** (formerly *Text to Voice Studio*) are documented here.
 The GitHub Release workflow automatically reads the matching `## vX.Y.Z` section from this file when publishing a release.
 
+## v1.6.1
+
+### What's Changed
+- **Scenario 6 · Audiobook & Long-Form Studio (`AudiobookStudio` + `audiobookStudio` + `export_audiobook_chapters`)**:
+  - Launched VoxFoundry's dedicated **Audiobook & Long-Form Studio** inside Scenario Center (fully isolated from **My Documents**, persisted under `scenarios/audiobook/<id>.json`), complete with a localized 3-chapter mystery starter novel (*The Old Clockshop of Mist Harbor* / 《雾港旧钟表店》) and a **TXT / MD Smart Chapter Importer** with live chapter detection preview (`第X章`, `Chapter X`, `# Heading`, `序章`/`Prologue`).
+  - Built a **3-Column Audiobook Workbench**: left book cover card + sortable chapter queue with real-time per-chapter synthesis progress bars; center pure-reading view that automatically splits **Narrator prose** (teal cards) and **Quoted dialogue** (`“...”`, `「...」`, `"..."`, amber cards) with one-click role toggling, single-line audition, raw-text editing, and SHA-256 incremental segment caching across Edge, Local Voice Cloning, and BYOK Cloud engines.
+  - Added dual audiobook exports: **Per-Chapter Numbered MP3 Directory** (`export_audiobook_chapters` Rust backend command writing Unicode-safe `01-Chapter.mp3..N.mp3` + `manifest.json`) and a **Zero-CDN Offline Mobile Audiobook HTML Player** (`audiobook-offline.html`) tailored for Android/iOS with automatic `localStorage` **breakpoint resume** and **sleep timer** (`15m / 30m / 60m / End of Chapter`), across all 6 UI locales (`en`, `zh-CN`, `ja`, `ko`, `es`, `fr`).
+
+### 更新说明
+- **场景 6 · 小说 / 长文转有声书工作台（`AudiobookStudio`）正式上线**：
+  - 在「场景中心」新增独立全屏 **小说 / 长文转有声书工作台**（与「我的文档」完全隔离，独立存储于 `scenarios/audiobook/<id>.json`），内置开箱即用的 3 章节悬疑示例小说《雾港旧钟表店》与 **TXT / MD 智能拆章导入器**（自动识别 `第X章`、`Chapter X`、`# 标题`、`序章`/`尾声` 并实时预览目录）。
+  - 打造三栏有声书专属界面：左侧书籍封面卡与可排序章节队列（实时展示单章合成进度条与已完结状态）；中间纯阅读分镜视图自动区分 **旁白（青绿卡片）** 与 **引号内对话（琥珀色卡片）**，支持点击切换角色、单段即时试听、原文编辑，并全面兼容 Edge、本地离线声音克隆与 BYOK 云端引擎，局部改稿 100% 命中 SHA-256 增量缓存。
+  - 新增双模式成品导出：Rust 后端 `export_audiobook_chapters` 支持 **按章节编号批量导出 MP3 目录**（保留可读中文章节名与 `manifest.json`）；一键 **打包手机离线有声书 HTML**（零 CDN、适配 Android/iOS 夜间听书，内置自动 **断点续播** 与 **定时停止** `15/30/60 分钟 / 播完本章`），并补齐 6 国语言完整 i18n。
+
 ## v1.6.0
 
 ### What's Changed

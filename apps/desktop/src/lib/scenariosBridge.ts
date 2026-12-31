@@ -394,3 +394,44 @@ export async function exportShortVideoBundleBridge(params: {
     },
   });
 }
+
+export interface ExportAudiobookChapterItem {
+  id: string;
+  index: number;
+  title: string;
+  fileName: string;
+  audioBase64: string;
+  durationSecs: number;
+  wordCount: number;
+}
+
+export interface ExportAudiobookChaptersResult {
+  folderPath: string;
+  files: string[];
+  manifestPath: string;
+  offlineHtmlPath: string | null;
+}
+
+export async function exportAudiobookChaptersBridge(params: {
+  folderName: string;
+  bookTitle: string;
+  author?: string;
+  chapters: ExportAudiobookChapterItem[];
+  offlinePlayerHtml?: string;
+  outputDir?: string;
+}): Promise<ExportAudiobookChaptersResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("Audiobook chapter folder export requires the VoxFoundry desktop app.");
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<ExportAudiobookChaptersResult>("export_audiobook_chapters", {
+    input: {
+      folderName: params.folderName,
+      bookTitle: params.bookTitle,
+      author: params.author ?? "",
+      chapters: params.chapters,
+      offlinePlayerHtml: params.offlinePlayerHtml ?? null,
+      outputDir: params.outputDir ?? null,
+    },
+  });
+}

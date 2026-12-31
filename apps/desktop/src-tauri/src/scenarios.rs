@@ -626,6 +626,157 @@ pub fn export_split_mp3_batch_to_dir(
     })
 }
 
+/// Sanitizes a user-visible filename while preserving Unicode letters/digits (e.g. CJK chapter titles).
+pub fn sanitize_unicode_filename(raw: &str, fallback: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\n' | '\r' | '\t' => '-',
+            c if c.is_control() => '-',
+            c => c,
+        })
+        .collect();
+    let collapsed = cleaned
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("-")
+        .trim_matches(|c| c == '-' || c == '.')
+        .to_string();
+    if collapsed.is_empty() {
+        fallback.to_string()
+    } else {
+        collapsed.chars().take(80).collect()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportAudiobookChapterItem {
+    pub id: String,
+    pub index: usize,
+    pub title: String,
+    pub file_name: String,
+    pub audio_base64: String,
+    pub duration_secs: f64,
+    #[serde(default)]
+    pub word_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportAudiobookChaptersInput {
+    pub folder_name: String,
+    pub book_title: String,
+    #[serde(default)]
+    pub author: String,
+    pub chapters: Vec<ExportAudiobookChapterItem>,
+    #[serde(default)]
+    pub offline_player_html: Option<String>,
+    #[serde(default)]
+    pub output_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportAudiobookChaptersResult {
+    pub folder_path: String,
+    pub files: Vec<String>,
+    pub manifest_path: String,
+    pub offline_html_path: Option<String>,
+}
+
+/// Exports per-chapter numbered MP3 files, a `manifest.json` with chapter metadata & timestamps,
+/// and an optional zero-CDN offline HTML audiobook player into `target_dir`.
+pub fn export_audiobook_chapters_to_dir(
+    target_dir: &Path,
+    input: &ExportAudiobookChaptersInput,
+) -> Result<ExportAudiobookChaptersResult, String> {
+    if input.chapters.is_empty() {
+        return Err("No synthesized audiobook chapters provided.".to_string());
+    }
+    std::fs::create_dir_all(target_dir)
+        .map_err(|e| format!("Failed to create audiobook export folder: {e}"))?;
+
+    let mut written_files = Vec::with_capacity(input.chapters.len());
+    let mut manifest_chapters = Vec::with_capacity(input.chapters.len());
+    let mut cursor_secs = 0.0_f64;
+
+    for (idx, chapter) in input.chapters.iter().enumerate() {
+        let clean_audio = chapter
+            .audio_base64
+            .split_once(',')
+            .map(|(_, b)| b)
+            .unwrap_or(&chapter.audio_base64);
+        let mp3_bytes = BASE64
+            .decode(clean_audio.trim())
+            .map_err(|e| format!("Invalid MP3 base64 for chapter {}: {e}", idx + 1))?;
+
+        let stem_raw = chapter
+            .file_name
+            .strip_suffix(".mp3")
+            .unwrap_or(&chapter.file_name);
+        let safe_stem = sanitize_unicode_filename(stem_raw, &format!("{:02}-chapter", idx + 1));
+        let file_name = format!("{safe_stem}.mp3");
+        let file_path = target_dir.join(&file_name);
+        std::fs::write(&file_path, &mp3_bytes)
+            .map_err(|e| format!("Failed to write chapter MP3 {file_name}: {e}"))?;
+
+        let dur = if chapter.duration_secs.is_finite() && chapter.duration_secs > 0.0 {
+            (chapter.duration_secs * 1000.0).round() / 1000.0
+        } else {
+            0.0
+        };
+        let start_secs = (cursor_secs * 1000.0).round() / 1000.0;
+        cursor_secs += dur;
+
+        written_files.push(file_path.display().to_string());
+        manifest_chapters.push(serde_json::json!({
+            "id": chapter.id,
+            "index": chapter.index,
+            "title": chapter.title,
+            "file": file_name,
+            "startSecs": start_secs,
+            "durationSecs": dur,
+            "wordCount": chapter.word_count,
+            "bytes": mp3_bytes.len(),
+        }));
+    }
+
+    let manifest_path = target_dir.join("manifest.json");
+    let manifest_json = serde_json::to_vec_pretty(&serde_json::json!({
+        "generator": "VoxFoundry Audiobook Studio",
+        "bookTitle": input.book_title,
+        "author": input.author,
+        "chapterCount": manifest_chapters.len(),
+        "totalDurationSecs": (cursor_secs * 1000.0).round() / 1000.0,
+        "chapters": manifest_chapters,
+    }))
+    .map_err(|e| format!("Failed to serialize audiobook manifest: {e}"))?;
+    std::fs::write(&manifest_path, manifest_json)
+        .map_err(|e| format!("Failed to write manifest.json: {e}"))?;
+
+    let offline_html_path = if let Some(html) = input
+        .offline_player_html
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        let p = target_dir.join("audiobook-player.html");
+        std::fs::write(&p, html.as_bytes())
+            .map_err(|e| format!("Failed to write audiobook-player.html: {e}"))?;
+        Some(p.display().to_string())
+    } else {
+        None
+    };
+
+    Ok(ExportAudiobookChaptersResult {
+        folder_path: target_dir.display().to_string(),
+        files: written_files,
+        manifest_path: manifest_path.display().to_string(),
+        offline_html_path,
+    })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportPodcastMasterInput {
@@ -1033,6 +1184,49 @@ mod tests {
         assert!(Path::new(&res.mp3_path).exists());
         assert!(Path::new(&res.srt_path).exists());
         assert!(Path::new(res.ass_path.as_ref().unwrap()).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn export_audiobook_chapters_writes_numbered_mp3_and_manifest() {
+        let root = temp_scenarios_dir("audiobook-chapters");
+        let res = export_audiobook_chapters_to_dir(
+            &root,
+            &ExportAudiobookChaptersInput {
+                folder_name: "mist-harbor".into(),
+                book_title: "雾港旧钟表店".into(),
+                author: "VoxFoundry".into(),
+                chapters: vec![
+                    ExportAudiobookChapterItem {
+                        id: "ch-1".into(),
+                        index: 1,
+                        title: "第一章 雨夜来客".into(),
+                        file_name: "01-第一章-雨夜来客.mp3".into(),
+                        audio_base64: BASE64.encode(b"CH1_MP3"),
+                        duration_secs: 42.5,
+                        word_count: 180,
+                    },
+                    ExportAudiobookChapterItem {
+                        id: "ch-2".into(),
+                        index: 2,
+                        title: "第二章 旧钟表店".into(),
+                        file_name: "02-第二章-旧钟表店.mp3".into(),
+                        audio_base64: BASE64.encode(b"CH2_MP3"),
+                        duration_secs: 55.0,
+                        word_count: 230,
+                    },
+                ],
+                offline_player_html: Some("<!doctype html><html><body>OK</body></html>".into()),
+                output_dir: None,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(res.files.len(), 2);
+        assert!(Path::new(&res.files[0]).exists());
+        assert!(res.files[0].ends_with("01-第一章-雨夜来客.mp3"));
+        assert!(Path::new(&res.manifest_path).exists());
+        assert!(Path::new(res.offline_html_path.as_ref().unwrap()).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
