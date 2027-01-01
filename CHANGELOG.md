@@ -3,6 +3,20 @@
 All notable changes to **VoxFoundry** (formerly *Text to Voice Studio*) are documented here.
 The GitHub Release workflow automatically reads the matching `## vX.Y.Z` section from this file when publishing a release.
 
+## v1.6.5
+
+### What's Changed
+- **Scenario 7 · Quick Read Continuous Queue & Today's Commute Digest (`QuickReadOrbApp` + `QuickReadCommuteModal` + `export_quick_read_commute_digest`)**:
+  - Upgraded the Global Quick Read floating orb with **Continuous Selection Auto-Queue** (`queueMode: "queue" | "interrupt"`, persisted in `quick-read-settings.json` and configurable in both **Settings → Quick Read** and the floating orb drawer): highlighting new passages while reading appends them seamlessly to the playback queue without interrupting or jumping the playing capsule, with an expandable queue drawer, skip-next button, item jump/remove, and one-click clear pending.
+  - Added **Today's Quick Read Commute Digest** inside the separate **Quick Reads** library (kept strictly isolated from **My Documents**), tracking per-clipping capture dates (`capturedDate`) and offering a dedicated **Commute Digest Modal** with Today/All scope toggle, sortable clipping checklist, configurable inter-clip pause (`0.5s`–`2.0s`), per-clip vs unified voice mode, and starter sample clippings.
+  - Added the `export_quick_read_commute_digest` Rust backend command reusing the shared SHA-256 disk audio cache across Edge, Local Voice Cloning, and BYOK Cloud engines, stitching MP3 segments with `tts-core::audio_post::concat_mp3_with_pauses` and exporting **Commute MP3**, **MP3 + SRT**, **Zero-CDN Offline Mobile HTML Playlist** (with chapter jump, playback speed & `localStorage` resume), or saving as a regular Markdown document — across all 6 UI locales (`en`, `zh-CN`, `ja`, `ko`, `es`, `fr`).
+
+### 更新说明
+- **场景 7 · 划词阅读队列与今日摘录通勤合集（`QuickReadOrbApp` + `QuickReadCommuteModal` + `export_quick_read_commute_digest`）正式上线**：
+  - 升级全局划词悬浮球，新增 **连续划词自动排队** 能力（默认「自动排队不打断」/ 可切换「立即打断」，配置持久化至 `quick-read-settings.json`，支持在「设置 → 划词朗读」或悬浮条队列抽屉内一键切换）；朗读过程中继续划选文字会自动追加至队尾并保持悬浮条不跳动，支持展开队列抽屉、切下一条、点击跳转、单条移出与清空待播。
+  - 在左侧独立 **「划词摘录」** 分类（与「我的文档」完全隔离）新增 **「今日摘录 · 通勤合集」** 入口与专属合并弹窗，自动按日归档划词摘录，支持「今日摘录 / 全部摘录」切换、勾选与排序、条间停顿调节（`0.5s`–`2.0s`）、保留原音色/统一音色策略以及一键载入 3 条通勤示例。
+  - 新增 Rust 后端命令 `export_quick_read_commute_digest`，全面复用 Edge / 本地声音克隆 / BYOK 云端引擎与 SHA-256 块级音频缓存（已朗读摘录秒出），支持一键试听并导出 **通勤 MP3**、**MP3 + SRT 字幕**、**零 CDN 手机离线通勤听单 HTML**（含章节跳转、倍速与断点续播）或另存为普通 Markdown 文档，并补齐 6 国语言完整 i18n。
+
 ## v1.6.1
 
 ### What's Changed

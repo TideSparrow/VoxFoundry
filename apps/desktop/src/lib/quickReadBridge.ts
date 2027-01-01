@@ -2,15 +2,19 @@ import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "./ttsBridge";
 import type {
   QuickReadClipPayload,
+  QuickReadDigestInput,
+  QuickReadDigestResponse,
   QuickReadPermissionStatus,
   QuickReadSelectionPayload,
   QuickReadSettings,
   QuickReadSynthResponse,
+  StudioDocument,
 } from "./types";
 
 export const DEFAULT_QUICK_READ_SETTINGS: QuickReadSettings = {
   enabled: true,
   clickMode: "direct",
+  queueMode: "queue",
   shortcutEnabled: true,
   shortcut: "Alt+S",
   autoDetectLanguage: true,
@@ -24,6 +28,38 @@ export const DEFAULT_QUICK_READ_SETTINGS: QuickReadSettings = {
   closeToTray: true,
   theme: "monochrome",
 };
+
+export function getLocalDateKey(date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function resolveQuickReadDocDateKey(doc: StudioDocument): string | null {
+  if (doc.capturedDate && /^\d{4}-\d{2}-\d{2}$/.test(doc.capturedDate)) {
+    return doc.capturedDate;
+  }
+  if (typeof doc.createdAtMs === "number" && Number.isFinite(doc.createdAtMs)) {
+    return getLocalDateKey(new Date(doc.createdAtMs));
+  }
+  const match = /^qr-doc-(\d{13})/.exec(doc.id);
+  if (match) {
+    const ts = Number(match[1]);
+    if (Number.isFinite(ts)) {
+      return getLocalDateKey(new Date(ts));
+    }
+  }
+  return null;
+}
+
+export function isQuickReadDocFromToday(
+  doc: StudioDocument,
+  todayKey = getLocalDateKey()
+): boolean {
+  if (doc.kind !== "quick-read") return false;
+  return resolveQuickReadDocDateKey(doc) === todayKey;
+}
 
 export function detectTextLanguage(text: string): "zh" | "ja" | "ko" | "en" {
   const jaKana = (text.match(/[\u3040-\u30ff]/g) || []).length;
@@ -248,5 +284,13 @@ export async function quickReadSynthesizeBridge(
     text,
     voice,
     rate,
+  });
+}
+
+export async function exportQuickReadCommuteDigestBridge(
+  input: QuickReadDigestInput
+): Promise<QuickReadDigestResponse> {
+  return invoke<QuickReadDigestResponse>("export_quick_read_commute_digest", {
+    input,
   });
 }

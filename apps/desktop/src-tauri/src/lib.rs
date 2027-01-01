@@ -2007,6 +2007,313 @@ async fn quick_read_synthesize(
     })
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QuickReadDigestItemInput {
+    id: String,
+    title: String,
+    text: String,
+    voice: String,
+    rate: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QuickReadDigestInput {
+    title: String,
+    items: Vec<QuickReadDigestItemInput>,
+    #[serde(default = "default_digest_pause_ms")]
+    pause_between_ms: u32,
+}
+
+fn default_digest_pause_ms() -> u32 {
+    900
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QuickReadDigestChapter {
+    id: String,
+    index: usize,
+    title: String,
+    text_preview: String,
+    voice: String,
+    start_secs: f64,
+    end_secs: f64,
+    duration_secs: f64,
+    from_cache: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QuickReadDigestResponse {
+    audio_base64: String,
+    duration_secs: f64,
+    item_count: usize,
+    cache_hits: usize,
+    synthesized_count: usize,
+    srt: String,
+    chapters_markdown: String,
+    chapters: Vec<QuickReadDigestChapter>,
+}
+
+fn format_digest_srt_time(secs: f64) -> String {
+    let total_ms = (secs.max(0.0) * 1000.0).round() as u64;
+    let hours = total_ms / 3_600_000;
+    let minutes = (total_ms % 3_600_000) / 60_000;
+    let seconds = (total_ms % 60_000) / 1000;
+    let millis = total_ms % 1000;
+    format!("{hours:02}:{minutes:02}:{seconds:02},{millis:03}")
+}
+
+fn format_digest_mmss(secs: f64) -> String {
+    let total_secs = secs.max(0.0).floor() as u64;
+    let minutes = total_secs / 60;
+    let seconds = total_secs % 60;
+    format!("{minutes:02}:{seconds:02}")
+}
+
+fn build_quick_read_digest_srt_and_markdown(
+    digest_title: &str,
+    chapters: &[QuickReadDigestChapter],
+    item_texts: &[String],
+) -> (String, String) {
+    let mut srt_out = String::new();
+    let mut md_out = format!("# {digest_title}\n\n");
+
+    for (idx, ch) in chapters.iter().enumerate() {
+        let start_srt = format_digest_srt_time(ch.start_secs);
+        let end_srt = format_digest_srt_time(ch.end_secs.max(ch.start_secs + 0.2));
+        let clean_line = item_texts
+            .get(idx)
+            .map(|s| s.replace("-->", "->").replace('\r', "").trim().to_string())
+            .unwrap_or_else(|| ch.text_preview.clone());
+
+        srt_out.push_str(&format!(
+            "{}\n{} --> {}\n{}\n\n",
+            idx + 1,
+            start_srt,
+            end_srt,
+            clean_line
+        ));
+
+        md_out.push_str(&format!(
+            "## {:02}. [{}] {}\n\n{}\n\n",
+            idx + 1,
+            format_digest_mmss(ch.start_secs),
+            ch.title,
+            item_texts.get(idx).cloned().unwrap_or_default().trim()
+        ));
+    }
+
+    (srt_out.trim_end().to_string(), md_out.trim_end().to_string())
+}
+
+#[tauri::command]
+async fn export_quick_read_commute_digest(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    input: QuickReadDigestInput,
+) -> Result<QuickReadDigestResponse, String> {
+    let valid_items: Vec<QuickReadDigestItemInput> = input
+        .items
+        .into_iter()
+        .filter(|it| !it.text.trim().is_empty())
+        .collect();
+
+    if valid_items.is_empty() {
+        return Err("No clippings selected for commute digest".to_string());
+    }
+
+    let pause_ms = input.pause_between_ms.clamp(200, 3000);
+    let rules = load_pronunciation_rules(&app);
+    let rules_fp = compute_rules_fingerprint(&rules);
+    let pitch = "+0Hz".to_string();
+    let pitch_with_rules = if rules_fp.is_empty() {
+        pitch.clone()
+    } else {
+        format!("{pitch}#r:{rules_fp}")
+    };
+
+    let any_local = valid_items.iter().any(|it| is_local_voice(&it.voice));
+    let any_cloud = valid_items.iter().any(|it| is_cloud_voice(&it.voice));
+    let _local_guard = any_local
+        .then(|| local_voice::ActiveLocalRequestGuard::acquire(&state.local_voice));
+    let local_ctx = if any_local {
+        Some(local_voice::build_local_synthesis_context(&app, &state.local_voice).await?)
+    } else {
+        None
+    };
+    let cloud_cfg = any_cloud.then(|| cloud_tts::load_config(&app));
+
+    let mut mp3_buffers: Vec<Vec<u8>> = Vec::with_capacity(valid_items.len());
+    let mut item_durations: Vec<f64> = Vec::with_capacity(valid_items.len());
+    let mut item_cached_flags: Vec<bool> = Vec::with_capacity(valid_items.len());
+    let mut item_texts: Vec<String> = Vec::with_capacity(valid_items.len());
+    let mut cache_hits = 0usize;
+    let mut synthesized_count = 0usize;
+
+    for item in &valid_items {
+        let trimmed = item.text.trim();
+        let voice = if item.voice.trim().is_empty() {
+            "zh-CN-XiaoxiaoNeural".to_string()
+        } else {
+            item.voice.trim().to_string()
+        };
+        let rate = if item.rate.trim().is_empty() {
+            "+0%".to_string()
+        } else {
+            item.rate.trim().to_string()
+        };
+        let content_hash =
+            audio_cache::compute_content_hash(trimmed, &voice, &rate, &pitch_with_rules);
+
+        if let Some(cached) = audio_cache::load_by_hash(&app, &content_hash) {
+            let dur = cached
+                .summary
+                .duration_secs
+                .max((cached.audio_mp3.len() as f64 / 6000.0).max(0.5));
+            mp3_buffers.push(cached.audio_mp3);
+            item_durations.push(dur);
+            item_cached_flags.push(true);
+            item_texts.push(trimmed.to_string());
+            cache_hits += 1;
+            continue;
+        }
+
+        let options = ParseOptions {
+            default_voice: voice.clone(),
+            default_rate: rate.clone(),
+            default_pitch: pitch.clone(),
+        };
+        let uses_local = is_local_voice(&voice);
+        let uses_cloud = is_cloud_voice(&voice);
+
+        let mut cache_guard = state.cache.lock().await;
+        let doc_res = synthesize_markdown_document_with_cloud(
+            &state.client,
+            local_ctx.as_ref(),
+            cloud_cfg.as_ref(),
+            &rules,
+            &item.title,
+            trimmed,
+            &options,
+            &mut cache_guard,
+            None,
+            |_| {},
+        )
+        .await;
+        drop(cache_guard);
+
+        match doc_res {
+            Ok(result) => {
+                audio_cache::save_by_hash(
+                    &app,
+                    None,
+                    &content_hash,
+                    &result.audio_mp3,
+                    &result.summary,
+                );
+                let dur = result
+                    .summary
+                    .duration_secs
+                    .max((result.audio_mp3.len() as f64 / 6000.0).max(0.5));
+                mp3_buffers.push(result.audio_mp3);
+                item_durations.push(dur);
+                item_cached_flags.push(false);
+                item_texts.push(trimmed.to_string());
+                synthesized_count += 1;
+            }
+            Err(err) if uses_local || uses_cloud => {
+                return Err(format!("Failed to synthesize '{}': {err}", item.title));
+            }
+            Err(_) => {
+                let req = SynthesizeRequest {
+                    text: trimmed.to_string(),
+                    voice: voice.clone(),
+                    rate: rate.clone(),
+                    pitch: pitch.clone(),
+                    volume: "+0%".to_string(),
+                };
+                let raw = state
+                    .client
+                    .synthesize(&req)
+                    .await
+                    .map_err(|e| format!("Failed to synthesize '{}': {e}", item.title))?;
+                let dur = raw
+                    .boundaries
+                    .last()
+                    .map(|b| b.offset_secs + b.duration_secs)
+                    .unwrap_or_else(|| (raw.audio_mp3.len() as f64 / 6000.0).max(0.5));
+                mp3_buffers.push(raw.audio_mp3);
+                item_durations.push(dur);
+                item_cached_flags.push(false);
+                item_texts.push(trimmed.to_string());
+                synthesized_count += 1;
+            }
+        }
+    }
+
+    let segments: Vec<(&[u8], u32)> = mp3_buffers
+        .iter()
+        .enumerate()
+        .map(|(idx, buf)| (buf.as_slice(), if idx == 0 { 0 } else { pause_ms }))
+        .collect();
+    let (stitched_mp3, stitched_secs) =
+        tts_core::audio_post::concat_mp3_with_pauses(&segments, None);
+
+    let mut chapters = Vec::with_capacity(valid_items.len());
+    let mut cursor = 0.0_f64;
+    let pause_secs = pause_ms as f64 / 1000.0;
+    for (idx, item) in valid_items.iter().enumerate() {
+        if idx > 0 {
+            cursor += pause_secs;
+        }
+        let dur = item_durations[idx];
+        let start_secs = cursor;
+        let end_secs = start_secs + dur;
+        cursor = end_secs;
+
+        let one_line: String = item.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let preview = if one_line.chars().count() > 72 {
+            format!("{}…", one_line.chars().take(72).collect::<String>())
+        } else {
+            one_line
+        };
+
+        chapters.push(QuickReadDigestChapter {
+            id: item.id.clone(),
+            index: idx + 1,
+            title: item.title.clone(),
+            text_preview: preview,
+            voice: item.voice.clone(),
+            start_secs,
+            end_secs,
+            duration_secs: dur,
+            from_cache: item_cached_flags[idx],
+        });
+    }
+
+    let digest_title = if input.title.trim().is_empty() {
+        "Today's Quick Read Commute Digest".to_string()
+    } else {
+        input.title.trim().to_string()
+    };
+    let (srt, chapters_markdown) =
+        build_quick_read_digest_srt_and_markdown(&digest_title, &chapters, &item_texts);
+
+    Ok(QuickReadDigestResponse {
+        audio_base64: BASE64.encode(&stitched_mp3),
+        duration_secs: stitched_secs.max(cursor),
+        item_count: chapters.len(),
+        cache_hits,
+        synthesized_count,
+        srt,
+        chapters_markdown,
+        chapters,
+    })
+}
+
 #[tauri::command]
 async fn detect_local_hardware(app: tauri::AppHandle) -> Result<local_voice::LocalHardwareInfo, String> {
     tauri::async_runtime::spawn_blocking(move || local_voice::detect_hardware_info(&app))
@@ -2349,6 +2656,7 @@ pub fn run() {
             quick_read_orb_interacted,
             quick_read_send_to_main,
             quick_read_synthesize,
+            export_quick_read_commute_digest,
             detect_local_hardware,
             get_local_voice_config,
             update_local_voice_config,
@@ -2447,5 +2755,73 @@ mod tests {
         assert_eq!(mp3_bytes, b"ID3-test-audio");
 
         let _ = tokio::fs::remove_dir_all(&base_dir).await;
+    }
+
+    #[test]
+    fn quick_read_settings_default_queue_mode_is_queue() {
+        let defaults = quick_read::QuickReadSettings::default();
+        assert_eq!(defaults.queue_mode, "queue");
+        let parsed: quick_read::QuickReadSettings = serde_json::from_str(
+            r#"{
+                "enabled": true,
+                "clickMode": "direct",
+                "shortcutEnabled": true,
+                "shortcut": "Alt+S",
+                "autoDetectLanguage": true,
+                "zhVoice": "zh-CN-XiaoxiaoNeural",
+                "enVoice": "en-US-AvaMultilingualNeural",
+                "jaVoice": "ja-JP-NanamiNeural",
+                "koVoice": "ko-KR-SunHiNeural",
+                "rate": "+0%",
+                "autoSaveHistory": true,
+                "closeToTray": true,
+                "theme": "monochrome"
+            }"#,
+        )
+        .expect("legacy settings without queueMode should deserialize");
+        assert_eq!(parsed.queue_mode, "queue");
+    }
+
+    #[test]
+    fn build_quick_read_digest_formats_srt_and_markdown_chapters() {
+        let chapters = vec![
+            QuickReadDigestChapter {
+                id: "c1".to_string(),
+                index: 1,
+                title: "Morning Note".to_string(),
+                text_preview: "First clipping".to_string(),
+                voice: "zh-CN-XiaoxiaoNeural".to_string(),
+                start_secs: 0.0,
+                end_secs: 4.5,
+                duration_secs: 4.5,
+                from_cache: true,
+            },
+            QuickReadDigestChapter {
+                id: "c2".to_string(),
+                index: 2,
+                title: "Tech Digest".to_string(),
+                text_preview: "Second clipping".to_string(),
+                voice: "en-US-AvaMultilingualNeural".to_string(),
+                start_secs: 5.4,
+                end_secs: 10.0,
+                duration_secs: 4.6,
+                from_cache: false,
+            },
+        ];
+        let texts = vec![
+            "First clipping --> ok".to_string(),
+            "Second clipping".to_string(),
+        ];
+        let (srt, md) = build_quick_read_digest_srt_and_markdown(
+            "Commute Digest",
+            &chapters,
+            &texts,
+        );
+        assert!(srt.contains("00:00:00,000 --> 00:00:04,500"));
+        assert!(srt.contains("First clipping -> ok"));
+        assert!(srt.contains("00:00:05,400 --> 00:00:10,000"));
+        assert!(md.contains("# Commute Digest"));
+        assert!(md.contains("## 01. [00:00] Morning Note"));
+        assert!(md.contains("## 02. [00:05] Tech Digest"));
     }
 }

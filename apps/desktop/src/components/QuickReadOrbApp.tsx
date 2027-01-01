@@ -9,13 +9,18 @@ import {
   Download,
   FileText,
   GripVertical,
+  ListMusic,
+  ListPlus,
   Loader2,
   Mic,
   MoreHorizontal,
   Pause,
   Play,
   RotateCcw,
+  SkipForward,
+  Trash2,
   X,
+  Zap,
 } from "lucide-react";
 import {
   DEFAULT_QUICK_READ_SETTINGS,
@@ -38,6 +43,14 @@ import type {
 } from "../lib/types";
 
 type OrbViewState = "orb" | "menu" | "synthesizing" | "playing" | "error" | "notice";
+
+interface QuickReadQueueItem {
+  id: string;
+  text: string;
+  voice: string;
+  lang: "zh" | "ja" | "ko" | "en";
+  status: "queued" | "synthesizing" | "playing" | "done" | "error";
+}
 
 const SPEEDS = [1, 1.25, 1.5, 2];
 
@@ -97,6 +110,11 @@ export function QuickReadOrbApp() {
   const [speedIdx, setSpeedIdx] = useState(0);
   const [savingMp3, setSavingMp3] = useState(false);
 
+  const [queue, setQueue] = useState<QuickReadQueueItem[]>([]);
+  const [activeQueueIndex, setActiveQueueIndex] = useState<number>(-1);
+  const [queueDrawerOpen, setQueueDrawerOpen] = useState(false);
+  const [queueToast, setQueueToast] = useState<string | null>(null);
+
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
   const audioBase64Ref = useRef<string | null>(null);
@@ -104,6 +122,12 @@ export function QuickReadOrbApp() {
   const speedIdxRef = useRef(0);
   const synthSeqRef = useRef(0);
   const lastPayloadIdRef = useRef<string | null>(null);
+  const viewStateRef = useRef<OrbViewState>("orb");
+  const isPausedRef = useRef(false);
+  const queueRef = useRef<QuickReadQueueItem[]>([]);
+  const activeQueueIndexRef = useRef<number>(-1);
+  const queueDrawerOpenRef = useRef(false);
+  const queueToastTimerRef = useRef<number | null>(null);
 
   // Ensure transparent background for the frameless floating window
   useEffect(() => {
@@ -133,6 +157,37 @@ export function QuickReadOrbApp() {
     syncSpeedFromSettings(settings);
   }, [settings, syncSpeedFromSettings]);
 
+  useEffect(() => {
+    viewStateRef.current = viewState;
+  }, [viewState]);
+
+  useEffect(() => {
+    isPausedRef.current = isPaused;
+  }, [isPaused]);
+
+  useEffect(() => {
+    queueRef.current = queue;
+  }, [queue]);
+
+  useEffect(() => {
+    activeQueueIndexRef.current = activeQueueIndex;
+  }, [activeQueueIndex]);
+
+  useEffect(() => {
+    queueDrawerOpenRef.current = queueDrawerOpen;
+  }, [queueDrawerOpen]);
+
+  const flashQueueToast = useCallback((msg: string) => {
+    if (queueToastTimerRef.current !== null) {
+      window.clearTimeout(queueToastTimerRef.current);
+    }
+    setQueueToast(msg);
+    queueToastTimerRef.current = window.setTimeout(() => {
+      queueToastTimerRef.current = null;
+      setQueueToast(null);
+    }, 2000);
+  }, []);
+
   const stopAudio = useCallback(() => {
     if (audioRef.current) {
       audioRef.current.pause();
@@ -149,35 +204,69 @@ export function QuickReadOrbApp() {
     quickReadSetPlayingStateBridge(false).catch(() => {});
   }, []);
 
-  const resizeForState = useCallback((state: OrbViewState) => {
-    if (state === "orb") {
-      quickReadResizeWindowBridge(144, 52).catch(() => {});
-    } else if (state === "menu") {
-      quickReadResizeWindowBridge(232, 248).catch(() => {});
-    } else if (state === "synthesizing") {
-      quickReadResizeWindowBridge(244, 54).catch(() => {});
-    } else if (state === "playing") {
-      quickReadResizeWindowBridge(356, 56).catch(() => {});
-    } else if (state === "error") {
-      quickReadResizeWindowBridge(284, 56).catch(() => {});
-    } else if (state === "notice") {
-      quickReadResizeWindowBridge(320, 56).catch(() => {});
-    }
-  }, []);
+  const resizeForState = useCallback(
+    (state: OrbViewState, drawerOpenOverride?: boolean, queueCountOverride?: number) => {
+      const drawerOpen = drawerOpenOverride ?? queueDrawerOpenRef.current;
+      const qCount = queueCountOverride ?? queueRef.current.length;
+      if (state === "orb") {
+        quickReadResizeWindowBridge(144, 52).catch(() => {});
+      } else if (state === "menu") {
+        quickReadResizeWindowBridge(236, qCount > 0 ? 286 : 254).catch(() => {});
+      } else if (state === "synthesizing") {
+        const w = qCount > 1 ? 300 : 254;
+        const h = drawerOpen ? 236 : 54;
+        quickReadResizeWindowBridge(w, h).catch(() => {});
+      } else if (state === "playing") {
+        const w = qCount > 1 ? 432 : 392;
+        const h = drawerOpen ? 242 : 56;
+        quickReadResizeWindowBridge(w, h).catch(() => {});
+      } else if (state === "error") {
+        quickReadResizeWindowBridge(284, 56).catch(() => {});
+      } else if (state === "notice") {
+        quickReadResizeWindowBridge(320, 56).catch(() => {});
+      }
+    },
+    []
+  );
 
   const handleClose = useCallback(() => {
     if (noticeTimerRef.current !== null) {
       window.clearTimeout(noticeTimerRef.current);
       noticeTimerRef.current = null;
     }
+    if (queueToastTimerRef.current !== null) {
+      window.clearTimeout(queueToastTimerRef.current);
+      queueToastTimerRef.current = null;
+    }
     synthSeqRef.current += 1;
     stopAudio();
+    setQueue([]);
+    queueRef.current = [];
+    setActiveQueueIndex(-1);
+    activeQueueIndexRef.current = -1;
+    setQueueDrawerOpen(false);
+    queueDrawerOpenRef.current = false;
+    setQueueToast(null);
     setViewState("orb");
     quickReadHideWindowBridge().catch(() => {});
   }, [stopAudio]);
 
+  const startSynthesisRef = useRef<
+    (
+      textToRead: string,
+      voiceOverride?: string,
+      langOverride?: "zh" | "ja" | "ko" | "en",
+      queueIndexOverride?: number
+    ) => Promise<void>
+  >(async () => {});
+
   const startSynthesis = useCallback(
-    async (textToRead: string, voiceOverride?: string, langOverride?: "zh" | "ja" | "ko" | "en") => {
+    async (
+      textToRead: string,
+      voiceOverride?: string,
+      langOverride?: "zh" | "ja" | "ko" | "en",
+      queueIndexOverride?: number
+    ) => {
       const cleaned = textToRead.trim();
       if (!cleaned) return;
 
@@ -186,13 +275,40 @@ export function QuickReadOrbApp() {
       const voice = voiceOverride || resolved.voice;
       const lang = langOverride || resolved.lang;
 
+      let targetIdx = queueIndexOverride;
+      if (targetIdx === undefined || targetIdx < 0 || targetIdx >= queueRef.current.length) {
+        const singleItem: QuickReadQueueItem = {
+          id: `qr-q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          text: cleaned,
+          voice,
+          lang,
+          status: "synthesizing",
+        };
+        const nextQueue = [singleItem];
+        queueRef.current = nextQueue;
+        setQueue(nextQueue);
+        targetIdx = 0;
+      } else {
+        const nextQueue = queueRef.current.map((item, idx) =>
+          idx === targetIdx
+            ? { ...item, voice, lang, status: "synthesizing" as const }
+            : item
+        );
+        queueRef.current = nextQueue;
+        setQueue(nextQueue);
+      }
+
+      activeQueueIndexRef.current = targetIdx;
+      setActiveQueueIndex(targetIdx);
+      setSelectedText(cleaned);
+
       const mySeq = ++synthSeqRef.current;
       stopAudio();
       setActiveVoice(voice);
       setDetectedLang(lang);
       setErrorMsg("");
       setViewState("synthesizing");
-      resizeForState("synthesizing");
+      resizeForState("synthesizing", undefined, queueRef.current.length);
       quickReadSetPlayingStateBridge(true).catch(() => {});
 
       try {
@@ -217,6 +333,12 @@ export function QuickReadOrbApp() {
         setCurrentTime(0);
         setIsPaused(false);
 
+        const playingIdx = targetIdx;
+        queueRef.current = queueRef.current.map((item, idx) =>
+          idx === playingIdx ? { ...item, status: "playing" as const } : item
+        );
+        setQueue(queueRef.current);
+
         audio.ontimeupdate = () => {
           setCurrentTime(audio.currentTime || 0);
           if (Number.isFinite(audio.duration) && audio.duration > 0) {
@@ -224,19 +346,42 @@ export function QuickReadOrbApp() {
           }
         };
         audio.onended = () => {
+          if (mySeq !== synthSeqRef.current) return;
+          const updatedQueue = queueRef.current.map((item, idx) =>
+            idx === playingIdx ? { ...item, status: "done" as const } : item
+          );
+          queueRef.current = updatedQueue;
+          setQueue(updatedQueue);
+
+          const nextIdx = playingIdx + 1;
+          if (nextIdx < updatedQueue.length) {
+            const nextItem = updatedQueue[nextIdx];
+            void startSynthesisRef.current(
+              nextItem.text,
+              nextItem.voice,
+              nextItem.lang,
+              nextIdx
+            );
+            return;
+          }
+
           setIsPaused(true);
           setCurrentTime(audio.duration || res.durationSecs || 1);
           quickReadSetPlayingStateBridge(false).catch(() => {});
         };
         audio.onerror = () => {
+          queueRef.current = queueRef.current.map((item, idx) =>
+            idx === playingIdx ? { ...item, status: "error" as const } : item
+          );
+          setQueue(queueRef.current);
           setErrorMsg("音频播放失败");
           setViewState("error");
-          resizeForState("error");
+          resizeForState("error", false, queueRef.current.length);
           quickReadSetPlayingStateBridge(false).catch(() => {});
         };
 
         setViewState("playing");
-        resizeForState("playing");
+        resizeForState("playing", undefined, queueRef.current.length);
         await audio.play();
 
         // Auto-save to the separate "Quick Read / 划词摘录" library in main window
@@ -251,13 +396,72 @@ export function QuickReadOrbApp() {
         }
       } catch (err) {
         if (mySeq !== synthSeqRef.current) return;
+        queueRef.current = queueRef.current.map((item, idx) =>
+          idx === targetIdx ? { ...item, status: "error" as const } : item
+        );
+        setQueue(queueRef.current);
         setErrorMsg(err instanceof Error ? err.message : String(err));
         setViewState("error");
-        resizeForState("error");
+        resizeForState("error", false, queueRef.current.length);
         quickReadSetPlayingStateBridge(false).catch(() => {});
       }
     },
     [resizeForState, stopAudio]
+  );
+
+  useEffect(() => {
+    startSynthesisRef.current = startSynthesis;
+  }, [startSynthesis]);
+
+  const enqueueSelection = useCallback(
+    (
+      text: string,
+      voice: string,
+      lang: "zh" | "ja" | "ko" | "en",
+      autoSave = true
+    ) => {
+      const cleaned = text.trim();
+      if (!cleaned) return false;
+      const curQueue = queueRef.current;
+      const lastItem = curQueue[curQueue.length - 1];
+      const activeItem =
+        activeQueueIndexRef.current >= 0
+          ? curQueue[activeQueueIndexRef.current]
+          : null;
+      if (lastItem?.text === cleaned || activeItem?.text === cleaned) {
+        flashQueueToast("已在队列中");
+        return false;
+      }
+
+      const nextItem: QuickReadQueueItem = {
+        id: `qr-q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        text: cleaned,
+        voice,
+        lang,
+        status: "queued",
+      };
+      const nextQueue = [...curQueue, nextItem];
+      queueRef.current = nextQueue;
+      setQueue(nextQueue);
+      const pendingCount = Math.max(
+        0,
+        nextQueue.length - 1 - Math.max(0, activeQueueIndexRef.current)
+      );
+      flashQueueToast(`+1 已排队 (待播 ${pendingCount})`);
+      resizeForState(viewStateRef.current, undefined, nextQueue.length);
+
+      if (autoSave && settingsRef.current.autoSaveHistory) {
+        quickReadSendToMainBridge({
+          text: cleaned,
+          voice,
+          detectedLang: lang,
+          focusMain: false,
+          autoSynthesize: false,
+        }).catch(() => {});
+      }
+      return true;
+    },
+    [flashQueueToast, resizeForState]
   );
 
   const applySelectionPayload = useCallback(
@@ -270,6 +474,20 @@ export function QuickReadOrbApp() {
 
       const curSettings = settingsRef.current;
       const resolved = resolveVoiceForText(payload.text, curSettings);
+      const isActivelyBusy =
+        viewStateRef.current === "synthesizing" ||
+        (viewStateRef.current === "playing" && !isPausedRef.current);
+
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
+      }
+
+      // Continuous selection auto-queue: never interrupt active reading when queueMode === "queue"
+      if (isActivelyBusy && curSettings.queueMode !== "interrupt") {
+        enqueueSelection(payload.text, resolved.voice, resolved.lang, true);
+        return;
+      }
 
       synthSeqRef.current += 1;
       stopAudio();
@@ -278,22 +496,17 @@ export function QuickReadOrbApp() {
       setActiveVoice(resolved.voice);
       setErrorMsg("");
 
-      if (noticeTimerRef.current !== null) {
-        window.clearTimeout(noticeTimerRef.current);
-        noticeTimerRef.current = null;
-      }
-
       if (payload.autoPlay) {
         void startSynthesis(payload.text, resolved.voice, resolved.lang);
       } else if (payload.trigger === "shortcut") {
         setViewState("menu");
-        resizeForState("menu");
+        resizeForState("menu", false, queueRef.current.length);
       } else {
         setViewState("orb");
-        resizeForState("orb");
+        resizeForState("orb", false, queueRef.current.length);
       }
     },
-    [resizeForState, startSynthesis, stopAudio]
+    [enqueueSelection, resizeForState, startSynthesis, stopAudio]
   );
 
   const applySelectionPayloadRef = useRef(applySelectionPayload);
@@ -467,6 +680,86 @@ export function QuickReadOrbApp() {
       setIsPaused(true);
       quickReadSetPlayingStateBridge(false).catch(() => {});
     }
+  };
+
+  const handleToggleQueueDrawer = () => {
+    const next = !queueDrawerOpenRef.current;
+    queueDrawerOpenRef.current = next;
+    setQueueDrawerOpen(next);
+    resizeForState(viewStateRef.current, next, queueRef.current.length);
+  };
+
+  const handleToggleQueueMode = () => {
+    const cur = settingsRef.current;
+    const nextMode: "queue" | "interrupt" =
+      cur.queueMode === "interrupt" ? "queue" : "interrupt";
+    const nextSettings: QuickReadSettings = {
+      ...cur,
+      queueMode: nextMode,
+    };
+    settingsRef.current = nextSettings;
+    setSettings(nextSettings);
+    updateQuickReadSettingsBridge(nextSettings).catch(() => {});
+    flashQueueToast(nextMode === "queue" ? "已切换：自动排队" : "已切换：立即打断");
+  };
+
+  const handlePlayNextInQueue = () => {
+    const nextIdx = activeQueueIndexRef.current + 1;
+    if (nextIdx >= 0 && nextIdx < queueRef.current.length) {
+      const nextItem = queueRef.current[nextIdx];
+      void startSynthesis(nextItem.text, nextItem.voice, nextItem.lang, nextIdx);
+    }
+  };
+
+  const handleJumpQueueItem = (idx: number) => {
+    const item = queueRef.current[idx];
+    if (!item) return;
+    void startSynthesis(item.text, item.voice, item.lang, idx);
+  };
+
+  const handleRemoveQueueItem = (idx: number) => {
+    const cur = queueRef.current;
+    if (idx < 0 || idx >= cur.length) return;
+    const nextQueue = cur.filter((_, i) => i !== idx);
+    queueRef.current = nextQueue;
+    setQueue(nextQueue);
+    if (idx < activeQueueIndexRef.current) {
+      const shifted = activeQueueIndexRef.current - 1;
+      activeQueueIndexRef.current = shifted;
+      setActiveQueueIndex(shifted);
+    } else if (idx === activeQueueIndexRef.current) {
+      if (nextQueue.length === 0) {
+        handleClose();
+        return;
+      }
+      const nextPlayIdx = Math.min(idx, nextQueue.length - 1);
+      const nextItem = nextQueue[nextPlayIdx];
+      void startSynthesis(nextItem.text, nextItem.voice, nextItem.lang, nextPlayIdx);
+    }
+    resizeForState(viewStateRef.current, undefined, nextQueue.length);
+  };
+
+  const handleClearPendingQueue = () => {
+    const activeIdx = activeQueueIndexRef.current;
+    if (activeIdx < 0) return;
+    const trimmed = queueRef.current.slice(0, activeIdx + 1);
+    queueRef.current = trimmed;
+    setQueue(trimmed);
+    resizeForState(viewStateRef.current, undefined, trimmed.length);
+  };
+
+  const handleAddSelectedToQueueFromMenu = () => {
+    if (!selectedText.trim()) return;
+    const cur = queueRef.current;
+    if (cur.length === 0) {
+      void startSynthesis(selectedText, activeVoice, detectedLang);
+      return;
+    }
+    enqueueSelection(selectedText, activeVoice, detectedLang, true);
+    setViewState("playing");
+    resizeForState("playing", true, queueRef.current.length);
+    setQueueDrawerOpen(true);
+    queueDrawerOpenRef.current = true;
   };
 
   const handleCycleSpeed = () => {
@@ -742,6 +1035,21 @@ export function QuickReadOrbApp() {
               {shortVoiceLabel(altVoice)}
             </span>
           </button>
+          {queue.length > 0 && (
+            <button
+              type="button"
+              onClick={handleAddSelectedToQueueFromMenu}
+              className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-left text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <span className="flex items-center gap-2">
+                <ListPlus className="h-3.5 w-3.5" />
+                加入朗读队列
+              </span>
+              <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                #{queue.length + 1}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             data-allow-app-focus="true"
@@ -787,138 +1095,333 @@ export function QuickReadOrbApp() {
 
       {/* 3. SYNTHESIZING CAPSULE */}
       {viewState === "synthesizing" && (
-        <div
-          className="qr-surface flex h-10 items-center gap-2 rounded-full px-2.5 text-xs shadow-xl"
-          onMouseDown={handleStartDrag}
-        >
-          <span
-            onMouseDown={handleForceDrag}
-            title="按住拖动位置"
-            className="flex h-6 w-3.5 cursor-grab items-center justify-center text-[var(--text-muted)] opacity-60 hover:opacity-100 active:cursor-grabbing"
+        <div className="flex flex-col gap-1.5">
+          <div
+            className="qr-surface flex h-10 items-center gap-2 rounded-full px-2.5 text-xs shadow-xl"
+            onMouseDown={handleStartDrag}
           >
-            <GripVertical className="h-3.5 w-3.5" />
-          </span>
-          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent-text)]" />
-          <span className="font-medium text-[var(--text-primary)] whitespace-nowrap">
-            合成中…
-          </span>
-          <span className="max-w-[78px] truncate text-[11px] text-[var(--text-muted)]">
-            {shortVoiceLabel(activeVoice, localVoiceNames)}
-          </span>
-          <button
-            type="button"
-            onClick={handleClose}
-            title="取消"
-            className="ml-0.5 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <X className="h-3 w-3" />
-          </button>
+            <span
+              onMouseDown={handleForceDrag}
+              title="按住拖动位置"
+              className="flex h-6 w-3.5 cursor-grab items-center justify-center text-[var(--text-muted)] opacity-60 hover:opacity-100 active:cursor-grabbing"
+            >
+              <GripVertical className="h-3.5 w-3.5" />
+            </span>
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent-text)]" />
+            <span className="font-medium text-[var(--text-primary)] whitespace-nowrap">
+              合成中…
+            </span>
+            <span className="max-w-[78px] truncate text-[11px] text-[var(--text-muted)]">
+              {shortVoiceLabel(activeVoice, localVoiceNames)}
+            </span>
+            {queue.length > 1 && (
+              <button
+                type="button"
+                onClick={handleToggleQueueDrawer}
+                title="查看朗读队列"
+                className="flex cursor-pointer items-center gap-1 rounded-full border border-[var(--border-ctrl)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <ListMusic className="h-3 w-3" />
+                <span>
+                  {Math.max(1, activeQueueIndex + 1)}/{queue.length}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleClose}
+              title="取消"
+              className="ml-0.5 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+          {queueDrawerOpen && queue.length > 0 && (
+            <div className="qr-surface w-[372px] rounded-2xl p-2 text-[11px] shadow-2xl">
+              <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
+                <span className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                  <ListMusic className="h-3.5 w-3.5 text-teal-400" />
+                  <span>朗读队列 ({queue.length})</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleToggleQueueMode}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--border-ctrl)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <Zap className="h-2.5 w-2.5" />
+                  <span>{settings.queueMode === "interrupt" ? "立即打断" : "自动排队"}</span>
+                </button>
+              </div>
+              <div className="max-h-[132px] space-y-1 overflow-y-auto pr-0.5">
+                {queue.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 ${
+                      idx === activeQueueIndex
+                        ? "bg-[var(--nav-active-bg)] text-[var(--text-primary)]"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                    }`}
+                  >
+                    <span className="w-4 shrink-0 font-mono text-[10px] opacity-70">
+                      {idx + 1}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleJumpQueueItem(idx)}
+                      className="min-w-0 flex-1 cursor-pointer truncate text-left"
+                      title={item.text}
+                    >
+                      {item.text.replace(/\s+/g, " ")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveQueueItem(idx)}
+                      className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--text-muted)] hover:text-rose-400"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* 4. PLAYING MINI CAPSULE */}
       {viewState === "playing" && (
-        <div
-          className="qr-surface relative flex h-11 items-center gap-2 overflow-hidden rounded-full px-2 text-xs shadow-2xl"
-          onMouseDown={handleStartDrag}
-        >
-          <span
-            onMouseDown={handleForceDrag}
-            title="按住拖动悬浮条位置"
-            className="flex h-6 w-3.5 shrink-0 cursor-grab items-center justify-center text-[var(--text-muted)] opacity-60 transition hover:opacity-100 active:cursor-grabbing"
-          >
-            <GripVertical className="h-3.5 w-3.5" />
-          </span>
-          <button
-            type="button"
-            onClick={handleTogglePlayPause}
-            title={isPaused ? "继续播放" : "暂停"}
-            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full transition hover:scale-105 active:scale-95"
-            style={{
-              backgroundColor: "var(--play-bg)",
-              color: "var(--play-text)",
-            }}
-          >
-            {isPaused ? (
-              <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
-            ) : (
-              <Pause className="h-3.5 w-3.5 fill-current" />
-            )}
-          </button>
-
-          {/* Animated equalizer bars */}
+        <div className="flex flex-col gap-1.5">
           <div
-            className="flex h-3.5 items-end gap-[2px] px-0.5"
-            style={{ color: "var(--wave-played)" }}
+            className="qr-surface relative flex h-11 items-center gap-1.5 overflow-hidden rounded-full px-2 text-xs shadow-2xl"
+            onMouseDown={handleStartDrag}
           >
-            {[0, 0.14, 0.28, 0.08, 0.22].map((delay, idx) => (
-              <span
-                key={idx}
-                className={`qr-eq-bar w-[2px] h-full rounded-full bg-current ${
-                  isPaused ? "paused" : ""
-                }`}
-                style={{ animationDelay: `${delay}s` }}
-              />
-            ))}
-          </div>
-
-          <span className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
-            {formatSec(currentTime)}
-          </span>
-
-          <button
-            type="button"
-            onClick={handleCycleSpeed}
-            title="切换倍速"
-            className="cursor-pointer rounded-full border border-[var(--border-ctrl)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            {SPEEDS[speedIdx]}x
-          </button>
-
-          <button
-            type="button"
-            data-allow-app-focus="true"
-            onClick={() => void handleQuickSaveMp3()}
-            disabled={savingMp3}
-            title="下载音频 (MP3)"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
-          >
-            {savingMp3 ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Download className="h-3.5 w-3.5" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            data-allow-app-focus="true"
-            onClick={handleSendToMain}
-            title="发送到主窗口（划词摘录）"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <ArrowUpRight className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleClose}
-            title="停止并关闭"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-
-          {/* Subtle bottom progress bar */}
-          <div className="pointer-events-none absolute right-3 bottom-0 left-3 h-[2px] overflow-hidden rounded-full bg-[var(--wave-idle)]">
-            <div
-              className="h-full transition-all duration-150"
+            <span
+              onMouseDown={handleForceDrag}
+              title="按住拖动悬浮条位置"
+              className="flex h-6 w-3.5 shrink-0 cursor-grab items-center justify-center text-[var(--text-muted)] opacity-60 transition hover:opacity-100 active:cursor-grabbing"
+            >
+              <GripVertical className="h-3.5 w-3.5" />
+            </span>
+            <button
+              type="button"
+              onClick={handleTogglePlayPause}
+              title={isPaused ? "继续播放" : "暂停"}
+              className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full transition hover:scale-105 active:scale-95"
               style={{
-                width: `${progressPct}%`,
-                backgroundColor: "var(--wave-played)",
+                backgroundColor: "var(--play-bg)",
+                color: "var(--play-text)",
               }}
-            />
+            >
+              {isPaused ? (
+                <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+              ) : (
+                <Pause className="h-3.5 w-3.5 fill-current" />
+              )}
+            </button>
+
+            {/* Animated equalizer bars */}
+            <div
+              className="flex h-3.5 items-end gap-[2px] px-0.5"
+              style={{ color: "var(--wave-played)" }}
+            >
+              {[0, 0.14, 0.28, 0.08, 0.22].map((delay, idx) => (
+                <span
+                  key={idx}
+                  className={`qr-eq-bar w-[2px] h-full rounded-full bg-current ${
+                    isPaused ? "paused" : ""
+                  }`}
+                  style={{ animationDelay: `${delay}s` }}
+                />
+              ))}
+            </div>
+
+            {queueToast ? (
+              <span className="max-w-[110px] truncate rounded-full bg-teal-500/15 px-2 py-0.5 text-[10px] font-medium text-teal-400">
+                {queueToast}
+              </span>
+            ) : (
+              <span className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
+                {formatSec(currentTime)}
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={handleCycleSpeed}
+              title="切换倍速"
+              className="cursor-pointer rounded-full border border-[var(--border-ctrl)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              {SPEEDS[speedIdx]}x
+            </button>
+
+            {/* Queue toggle pill */}
+            <button
+              type="button"
+              onClick={handleToggleQueueDrawer}
+              title={
+                settings.queueMode === "interrupt"
+                  ? "朗读队列（当前：立即打断）"
+                  : "朗读队列（当前：连续划词自动排队）"
+              }
+              className={`flex cursor-pointer items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition ${
+                queueDrawerOpen || queue.length > 1
+                  ? "border-teal-500/50 bg-teal-500/15 text-teal-400"
+                  : "border-[var(--border-ctrl)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <ListMusic className="h-3 w-3" />
+              <span>
+                {Math.max(1, activeQueueIndex + 1)}/{Math.max(1, queue.length)}
+              </span>
+            </button>
+
+            {activeQueueIndex >= 0 && activeQueueIndex + 1 < queue.length && (
+              <button
+                type="button"
+                onClick={handlePlayNextInQueue}
+                title="下一条排队内容"
+                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <SkipForward className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              data-allow-app-focus="true"
+              onClick={() => void handleQuickSaveMp3()}
+              disabled={savingMp3}
+              title="下载音频 (MP3)"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
+            >
+              {savingMp3 ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-allow-app-focus="true"
+              onClick={handleSendToMain}
+              title="发送到主窗口（划词摘录）"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleClose}
+              title="停止并关闭"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+
+            {/* Subtle bottom progress bar */}
+            <div className="pointer-events-none absolute right-3 bottom-0 left-3 h-[2px] overflow-hidden rounded-full bg-[var(--wave-idle)]">
+              <div
+                className="h-full transition-all duration-150"
+                style={{
+                  width: `${progressPct}%`,
+                  backgroundColor: "var(--wave-played)",
+                }}
+              />
+            </div>
           </div>
+
+          {queueDrawerOpen && (
+            <div className="qr-surface w-[396px] rounded-2xl p-2 text-[11px] shadow-2xl">
+              <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
+                <span className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                  <ListMusic className="h-3.5 w-3.5 text-teal-400" />
+                  <span>
+                    连续划词队列 · {Math.max(1, activeQueueIndex + 1)}/{Math.max(1, queue.length)}
+                  </span>
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={handleToggleQueueMode}
+                    title="点击切换连续划词策略"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--border-ctrl)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <Zap className="h-2.5 w-2.5 text-teal-400" />
+                    <span>
+                      {settings.queueMode === "interrupt" ? "立即打断" : "自动排队"}
+                    </span>
+                  </button>
+                  {activeQueueIndex >= 0 && activeQueueIndex + 1 < queue.length && (
+                    <button
+                      type="button"
+                      onClick={handleClearPendingQueue}
+                      title="清空待播项"
+                      className="inline-flex cursor-pointer items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-rose-400"
+                    >
+                      <Trash2 className="h-2.5 w-2.5" />
+                      <span>清空待播</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="max-h-[132px] space-y-1 overflow-y-auto pr-0.5">
+                {queue.map((item, idx) => {
+                  const isCurrent = idx === activeQueueIndex;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 transition ${
+                        isCurrent
+                          ? "bg-[var(--nav-active-bg)] text-[var(--text-primary)]"
+                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          item.status === "playing" || item.status === "synthesizing"
+                            ? "bg-teal-400"
+                            : item.status === "done"
+                              ? "bg-slate-500"
+                              : item.status === "error"
+                                ? "bg-rose-400"
+                                : "bg-amber-400"
+                        }`}
+                      />
+                      <span className="w-4 shrink-0 font-mono text-[10px] opacity-65">
+                        {idx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleJumpQueueItem(idx)}
+                        className="min-w-0 flex-1 cursor-pointer truncate text-left"
+                        title={item.text}
+                      >
+                        {item.text.replace(/\s+/g, " ")}
+                      </button>
+                      <span className="shrink-0 text-[9px] text-[var(--text-muted)]">
+                        {shortVoiceLabel(item.voice, localVoiceNames)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveQueueItem(idx)}
+                        title="移出队列"
+                        className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[var(--text-muted)] hover:text-rose-400"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="mt-1.5 border-t border-[var(--border-subtle)] px-1 pt-1 text-[10px] text-[var(--text-muted)]">
+                {settings.queueMode === "interrupt"
+                  ? "当前为「立即打断」模式：新划选文字会立刻替换当前朗读。"
+                  : "当前为「自动排队」模式：继续划选文字将自动追加到队列末尾无缝续播。"}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

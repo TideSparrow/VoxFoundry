@@ -77,11 +77,18 @@ export interface StudioDocument {
   kind?: DocumentKind;
   sourceVoice?: string;
   detectedLang?: string;
+  /** Local calendar date YYYY-MM-DD when captured (used for Today's Quick Read Commute Digest). */
+  capturedDate?: string;
+  /** Epoch milliseconds when captured/created. */
+  createdAtMs?: number;
 }
+
+export type QuickReadQueueMode = "queue" | "interrupt";
 
 export interface QuickReadSettings {
   enabled: boolean;
   clickMode: "direct" | "menu";
+  queueMode: QuickReadQueueMode;
   shortcutEnabled: boolean;
   shortcut: string;
   autoDetectLanguage: boolean;
@@ -126,6 +133,43 @@ export interface QuickReadClipPayload {
 export interface QuickReadSynthResponse {
   audioBase64: string;
   durationSecs: number;
+}
+
+export interface QuickReadDigestItemInput {
+  id: string;
+  title: string;
+  text: string;
+  voice: string;
+  rate: string;
+}
+
+export interface QuickReadDigestInput {
+  title: string;
+  items: QuickReadDigestItemInput[];
+  pauseBetweenMs?: number;
+}
+
+export interface QuickReadDigestChapter {
+  id: string;
+  index: number;
+  title: string;
+  textPreview: string;
+  voice: string;
+  startSecs: number;
+  endSecs: number;
+  durationSecs: number;
+  fromCache: boolean;
+}
+
+export interface QuickReadDigestResponse {
+  audioBase64: string;
+  durationSecs: number;
+  itemCount: number;
+  cacheHits: number;
+  synthesizedCount: number;
+  srt: string;
+  chaptersMarkdown: string;
+  chapters: QuickReadDigestChapter[];
 }
 
 export interface AudioCacheSettings {

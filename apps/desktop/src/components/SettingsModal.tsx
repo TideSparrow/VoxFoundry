@@ -2286,6 +2286,63 @@ export function SettingsModal({
                   </div>
                 </div>
 
+                {/* Continuous Selection Queue Mode */}
+                <div className={`${subCardCls} space-y-2.5`}>
+                  <div>
+                    <div className="text-xs font-semibold">
+                      {t.quickReadQueueModeTitle}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      {t.quickReadQueueModeDesc}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {(
+                      [
+                        {
+                          id: "queue" as const,
+                          title: t.quickReadQueueModeAuto,
+                          desc: t.quickReadQueueModeAutoDesc,
+                        },
+                        {
+                          id: "interrupt" as const,
+                          title: t.quickReadQueueModeInterrupt,
+                          desc: t.quickReadQueueModeInterruptDesc,
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active =
+                        (quickReadSettings.queueMode || "queue") === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            onChangeQuickReadSettings({
+                              ...quickReadSettings,
+                              queueMode: opt.id,
+                            })
+                          }
+                          className="rounded-xl border p-2.5 text-left transition"
+                          style={{
+                            borderColor: active
+                              ? "var(--border-focus)"
+                              : "var(--border-subtle)",
+                            backgroundColor: active
+                              ? "var(--nav-active-bg)"
+                              : "transparent",
+                          }}
+                        >
+                          <div className="text-xs font-semibold">{opt.title}</div>
+                          <div className="mt-0.5 text-[11px] leading-4 text-[var(--text-muted)]">
+                            {opt.desc}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* Auto Language Detection & Voices */}
                 <div className={`${subCardCls} space-y-3`}>
                   <div className="flex items-center justify-between gap-3">

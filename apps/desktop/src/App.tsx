@@ -28,6 +28,7 @@ import {
   FolderOpen,
   Globe,
   HardDriveUpload,
+  Headphones,
   HelpCircle,
   History,
   Layers,
@@ -64,6 +65,7 @@ import { VoicePickerDropdown } from "./components/VoicePickerDropdown";
 import { BlockVoicePopover } from "./components/BlockVoicePopover";
 import { SettingsModal, type SettingsSection } from "./components/SettingsModal";
 import { RecordMyVoiceModal } from "./components/RecordMyVoiceModal";
+import { QuickReadCommuteModal } from "./components/QuickReadCommuteModal";
 import {
   listLocalVoicesBridge,
   localVoiceToVoiceInfo,
@@ -160,8 +162,10 @@ import {
 import {
   DEFAULT_QUICK_READ_SETTINGS,
   formatShortcutForDisplay,
+  getLocalDateKey,
   getQuickReadPermissionsBridge,
   getQuickReadSettingsBridge,
+  isQuickReadDocFromToday,
   requestQuickReadPermissionBridge,
   shortVoiceLabel,
   triggerQuickReadDemoBridge,
@@ -392,6 +396,7 @@ export default function App() {
   );
   const [quickReadPermissions, setQuickReadPermissions] =
     useState<QuickReadPermissionStatus | null>(null);
+  const [commuteDigestOpen, setCommuteDigestOpen] = useState(false);
   const [docs, setDocs] = useState<StudioDocument[]>(() =>
     loadSavedDocs(detectInitialLocale())
   );
@@ -793,6 +798,10 @@ export default function App() {
     () => docs.filter((d) => d.kind === "quick-read"),
     [docs]
   );
+  const todayQuickReadDocs = useMemo(() => {
+    const todayKey = getLocalDateKey();
+    return quickReadDocs.filter((d) => isQuickReadDocFromToday(d, todayKey));
+  }, [quickReadDocs]);
 
   const visibleSidebarDocs =
     docLibraryTab === "quick-read" ? quickReadDocs : authoredDocs;
@@ -887,7 +896,9 @@ export default function App() {
         minute: "2-digit",
       });
 
-      let targetId = `qr-doc-${Date.now()}`;
+      const nowMs = Date.now();
+      const todayKey = getLocalDateKey(new Date(nowMs));
+      let targetId = `qr-doc-${nowMs}`;
       setDocs((prev) => {
         const existingQuick = prev.find(
           (d) => d.kind === "quick-read" && d.markdown.trim() === cleaned
@@ -899,6 +910,8 @@ export default function App() {
               ? {
                   ...d,
                   updatedAt: nowLabel,
+                  capturedDate: todayKey,
+                  createdAtMs: nowMs,
                   sourceVoice: payload.voice || d.sourceVoice,
                   detectedLang: payload.detectedLang || d.detectedLang,
                 }
@@ -913,6 +926,8 @@ export default function App() {
           kind: "quick-read",
           sourceVoice: payload.voice,
           detectedLang: payload.detectedLang,
+          capturedDate: todayKey,
+          createdAtMs: nowMs,
         };
         return [created, ...prev];
       });
@@ -1682,6 +1697,110 @@ export default function App() {
       }
       return next;
     });
+  }
+
+  function handleSeedQuickReadStarterClippings() {
+    const nowMs = Date.now();
+    const todayKey = getLocalDateKey(new Date(nowMs));
+    const timeLabel = new Date(nowMs).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const isZh = locale === "zh-CN";
+    const samples: StudioDocument[] = isZh
+      ? [
+          {
+            id: `qr-doc-${nowMs + 1}`,
+            title: "晨间行业简报：端侧语音模型轻量化趋势",
+            markdown:
+              "2027 年本地语音合成进入轻量化爆发期，通过块级 SHA-256 增量缓存与多引擎混合调度，桌面端在离线环境下也能实现接近零延迟的长文朗读体验。",
+            updatedAt: timeLabel,
+            kind: "quick-read",
+            sourceVoice: quickReadSettings.zhVoice,
+            detectedLang: "zh",
+            capturedDate: todayKey,
+            createdAtMs: nowMs + 1,
+          },
+          {
+            id: `qr-doc-${nowMs + 2}`,
+            title: "英文精读摘录：Deep Work & Focus",
+            markdown:
+              "Deep work is the ability to focus without distraction on a cognitively demanding task. Turning short web clippings into a commute audio digest helps you absorb ideas while walking.",
+            updatedAt: timeLabel,
+            kind: "quick-read",
+            sourceVoice: quickReadSettings.enVoice,
+            detectedLang: "en",
+            capturedDate: todayKey,
+            createdAtMs: nowMs + 2,
+          },
+          {
+            id: `qr-doc-${nowMs + 3}`,
+            title: "产品思考摘录：连续划词排队体验",
+            markdown:
+              "阅读技术文档时连续划选三段重点，悬浮球自动按顺序排队朗读，不再互相打断；下班前一键把今日摘录合成为一条通勤音频，带上耳机就能完整复盘。",
+            updatedAt: timeLabel,
+            kind: "quick-read",
+            sourceVoice: quickReadSettings.zhVoice,
+            detectedLang: "zh",
+            capturedDate: todayKey,
+            createdAtMs: nowMs + 3,
+          },
+        ]
+      : [
+          {
+            id: `qr-doc-${nowMs + 1}`,
+            title: "Morning Tech Note: Local-First Voice Pipelines",
+            markdown:
+              "Local-first TTS workflows combine SHA-256 incremental audio caching with hybrid cloud and offline engines, making long-form listening fast and dependable.",
+            updatedAt: timeLabel,
+            kind: "quick-read",
+            sourceVoice: quickReadSettings.enVoice,
+            detectedLang: "en",
+            capturedDate: todayKey,
+            createdAtMs: nowMs + 1,
+          },
+          {
+            id: `qr-doc-${nowMs + 2}`,
+            title: "Reading Highlight: Continuous Selection Queue",
+            markdown:
+              "When you highlight multiple paragraphs while browsing, the floating orb queues each snippet automatically without interrupting the current sentence.",
+            updatedAt: timeLabel,
+            kind: "quick-read",
+            sourceVoice: quickReadSettings.enVoice,
+            detectedLang: "en",
+            capturedDate: todayKey,
+            createdAtMs: nowMs + 2,
+          },
+          {
+            id: `qr-doc-${nowMs + 3}`,
+            title: "Commute Habit: Daily Audio Digest",
+            markdown:
+              "Before heading out, merge today's clippings into a single commute MP3 or zero-CDN mobile HTML playlist with chapter markers and resume playback.",
+            updatedAt: timeLabel,
+            kind: "quick-read",
+            sourceVoice: quickReadSettings.enVoice,
+            detectedLang: "en",
+            capturedDate: todayKey,
+            createdAtMs: nowMs + 3,
+          },
+        ];
+    setDocs((prev) => [...samples, ...prev]);
+    setDocLibraryTab("quick-read");
+  }
+
+  function handleSaveCommuteDigestAsDoc(title: string, markdown: string) {
+    const id = `doc-${Date.now()}`;
+    const created: StudioDocument = {
+      id,
+      title,
+      markdown,
+      updatedAt: formatNowLabel(),
+      kind: "authored",
+    };
+    setDocs((prev) => [created, ...prev]);
+    setDocLibraryTab("authored");
+    setActiveDocId(id);
+    setActiveTab("docs");
   }
 
   function importDocuments(items: Array<{ title: string; content: string }>) {
@@ -2597,6 +2716,45 @@ export default function App() {
               )}
             </div>
 
+            {docLibraryTab === "quick-read" && (
+              <div
+                className="mb-2 rounded-xl border p-2.5"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: isDark
+                    ? "rgba(20,184,166,0.08)"
+                    : "rgba(20,184,166,0.06)",
+                }}
+              >
+                <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                  <span className="flex items-center gap-1 font-semibold text-teal-500">
+                    <Headphones className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{t.commuteDigestSidebarTitle}</span>
+                  </span>
+                  <span className="shrink-0 rounded-full bg-teal-500/15 px-1.5 py-0.5 font-mono text-[10px] text-teal-400">
+                    {todayQuickReadDocs.length}
+                  </span>
+                </div>
+                <p className="mt-1 text-[10px] leading-relaxed text-[var(--text-muted)]">
+                  {quickReadSettings.queueMode === "interrupt"
+                    ? t.quickReadQueueBadgeInterrupt
+                    : t.quickReadQueueBadgeAuto}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setCommuteDigestOpen(true)}
+                  className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition"
+                  style={{
+                    backgroundColor: "var(--cta-bg)",
+                    color: "var(--cta-text)",
+                  }}
+                >
+                  <Headphones className="h-3.5 w-3.5" />
+                  <span>{t.commuteDigestOpenBtn}</span>
+                </button>
+              </div>
+            )}
+
             {visibleSidebarDocs.length === 0 && docLibraryTab === "quick-read" ? (
               <div
                 className="rounded-lg border border-dashed p-3 text-center text-[11px] leading-relaxed"
@@ -3068,19 +3226,33 @@ export default function App() {
                   : "Captured from Global Quick Read, kept separate from authored docs"}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => handlePromoteQuickRead(activeDoc.id)}
-              className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium transition hover:border-[var(--border-focus)]"
-              style={{
-                borderColor: "var(--border-ctrl)",
-                color: "var(--text-primary)",
-                backgroundColor: "var(--bg-ctrl)",
-              }}
-            >
-              <ArrowRightCircle className="h-3 w-3" />
-              <span>{locale === "zh-CN" ? "转为正式文档" : "Promote to Doc"}</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setCommuteDigestOpen(true)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium text-teal-400 transition hover:border-teal-500/60"
+                style={{
+                  borderColor: "var(--border-ctrl)",
+                  backgroundColor: "var(--bg-ctrl)",
+                }}
+              >
+                <Headphones className="h-3 w-3" />
+                <span>{t.commuteDigestOpenBtn}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePromoteQuickRead(activeDoc.id)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium transition hover:border-[var(--border-focus)]"
+                style={{
+                  borderColor: "var(--border-ctrl)",
+                  color: "var(--text-primary)",
+                  backgroundColor: "var(--bg-ctrl)",
+                }}
+              >
+                <ArrowRightCircle className="h-3 w-3" />
+                <span>{locale === "zh-CN" ? "转为正式文档" : "Promote to Doc"}</span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -5551,6 +5723,26 @@ export default function App() {
                 )}
               </div>
 
+              {docLibraryTab === "quick-read" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCommuteDigestOpen(true);
+                    setMobileNavOpen(false);
+                  }}
+                  className="mb-2 flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+                  style={{
+                    backgroundColor: "var(--cta-bg)",
+                    color: "var(--cta-text)",
+                  }}
+                >
+                  <Headphones className="h-3.5 w-3.5" />
+                  <span>
+                    {t.commuteDigestOpenBtn} ({todayQuickReadDocs.length})
+                  </span>
+                </button>
+              )}
+
               <div className="space-y-1">
                 {visibleSidebarDocs.map((doc) => {
                   const selected = doc.id === activeDoc.id;
@@ -6104,6 +6296,20 @@ export default function App() {
         onS3ConfigChanged={() => {
           void refreshS3StorageConfig();
         }}
+      />
+
+      {/* Today's Quick Read Commute Digest Modal */}
+      <QuickReadCommuteModal
+        open={commuteDigestOpen}
+        onClose={() => setCommuteDigestOpen(false)}
+        quickReadDocs={quickReadDocs}
+        quickReadSettings={quickReadSettings}
+        defaultVoice={selectedVoice}
+        locale={locale}
+        t={t}
+        isDark={isDark}
+        onSeedStarterClippings={handleSeedQuickReadStarterClippings}
+        onSaveDigestAsDoc={handleSaveCommuteDigestAsDoc}
       />
 
       {/* Record My Voice Modal */}

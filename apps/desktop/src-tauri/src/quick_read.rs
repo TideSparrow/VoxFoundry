@@ -23,12 +23,19 @@ fn default_playback_speed() -> f64 {
     1.0
 }
 
+fn default_queue_mode() -> String {
+    "queue".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickReadSettings {
     pub enabled: bool,
     /// "direct" (click orb -> synthesize & play immediately) or "menu" (click orb -> open action menu)
     pub click_mode: String,
+    /// "queue" (append new selections without interrupting current playback) or "interrupt" (stop & read immediately)
+    #[serde(default = "default_queue_mode")]
+    pub queue_mode: String,
     pub shortcut_enabled: bool,
     pub shortcut: String,
     pub auto_detect_language: bool,
@@ -49,6 +56,7 @@ impl Default for QuickReadSettings {
         Self {
             enabled: true,
             click_mode: "direct".to_string(),
+            queue_mode: default_queue_mode(),
             shortcut_enabled: true,
             shortcut: "Alt+S".to_string(),
             auto_detect_language: true,
@@ -312,6 +320,15 @@ pub fn show_quick_read_orb(
         y: cursor_y,
     };
 
+    let keep_playing_capsule_in_place = app
+        .try_state::<QuickReadState>()
+        .map(|st| {
+            st.orb_visible.load(Ordering::Relaxed)
+                && st.orb_busy_playing.load(Ordering::Relaxed)
+                && st.get_settings().queue_mode != "interrupt"
+        })
+        .unwrap_or(false);
+
     if let Some(qr_state) = app.try_state::<QuickReadState>() {
         let is_external = trigger != "demo";
         qr_state.orb_visible.store(true, Ordering::Relaxed);
@@ -347,7 +364,9 @@ pub fn show_quick_read_orb(
     let payload_for_emit = payload.clone();
     let _ = app.run_on_main_thread(move || {
         if let Ok(win) = ensure_quick_read_window(&app_handle) {
-            position_and_size_orb(&win, cursor_x, cursor_y, init_w, init_h);
+            if !keep_playing_capsule_in_place {
+                position_and_size_orb(&win, cursor_x, cursor_y, init_w, init_h);
+            }
             show_window_without_activating(&win);
         }
         if let Some(qr_state) = app_handle.try_state::<QuickReadState>() {
