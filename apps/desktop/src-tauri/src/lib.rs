@@ -81,6 +81,8 @@ struct SynthesizeDocumentInput {
     default_pitch: String,
     #[serde(default)]
     force_refresh: bool,
+    #[serde(default)]
+    extra_pronunciation_rules: Vec<PronunciationRule>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -598,6 +600,39 @@ async fn export_audiobook_chapters(
 }
 
 #[tauri::command]
+async fn export_ppt_slides(
+    app: tauri::AppHandle,
+    input: scenarios::ExportPptSlidesInput,
+) -> Result<scenarios::ExportPptSlidesResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let base_dir = input
+            .output_dir
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| app.path().download_dir().ok())
+            .or_else(|| {
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                {
+                    app.path().desktop_dir().ok()
+                }
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                {
+                    None
+                }
+            })
+            .or_else(|| app.path().app_data_dir().ok())
+            .ok_or_else(|| "Could not determine export folder.".to_string())?;
+        let safe_folder =
+            scenarios::sanitize_unicode_filename(&input.folder_name, "voxfoundry-ppt-slides");
+        let target_dir = base_dir.join(safe_folder);
+        scenarios::export_ppt_slides_to_dir(&target_dir, &input)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
 async fn preview_voice(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -673,7 +708,8 @@ async fn synthesize_document(
     state: State<'_, AppState>,
     input: SynthesizeDocumentInput,
 ) -> Result<SynthesizeDocumentResponse, String> {
-    let rules = load_pronunciation_rules(&app);
+    let mut rules = input.extra_pronunciation_rules.clone();
+    rules.extend(load_pronunciation_rules(&app));
     let rules_fp = compute_rules_fingerprint(&rules);
     let pitch_with_rules = if rules_fp.is_empty() {
         input.default_pitch.clone()
@@ -2698,7 +2734,8 @@ pub fn run() {
             export_podcast_master_audio,
             assemble_short_video_audio,
             export_short_video_bundle,
-            export_audiobook_chapters
+            export_audiobook_chapters,
+            export_ppt_slides
         ])
         .build(tauri::generate_context!())
         .expect("error while building VoxFoundry")

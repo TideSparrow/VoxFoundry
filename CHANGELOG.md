@@ -3,6 +3,28 @@
 All notable changes to **VoxFoundry** (formerly *Text to Voice Studio*) are documented here.
 The GitHub Release workflow automatically reads the matching `## vX.Y.Z` section from this file when publishing a release.
 
+## v1.7.0
+
+### What's Changed
+- **Scenario 8 · Software Demo & PPT Slide Voiceover Studio (`PptDemoStudio` + `pptDemoStudio` + `export_ppt_slides`)**:
+  - Launched VoxFoundry's dedicated **Software Demo & PPT Slide Voiceover Studio** inside Scenario Center (fully isolated from **My Documents**, persisted under `scenarios/ppt-demo/<id>.json`), featuring a Keynote-style 3-column presenter layout: left slide thumbnail strip (`slide-01..N.mp3` with per-slide duration, completion badges, Markdown & bulk image import), center slide stage preview (architecture diagram, bullet cards, benchmark metrics, or uploaded slide PNG/JPG screenshots) + narration script editor, and right pronunciation hits panel.
+  - Built an integrated **Tech & Programming Pronunciation Pack** (20 curated terms including `Tauri`, `Nginx`, `kubectl`, `Vite`, `SQLite`, `gRPC`, `Wasm`, `FFmpeg`, `ONNX`, `CI/CD` plus custom per-deck overrides) rendered as clickable **purple inline chips** directly inside the script, backed by `extraPronunciationRules` in `synthesize_document` so spoken audio is calibrated and SHA-256 cached **without altering original SRT subtitle text**, across Edge, Local Voice Cloning, and BYOK Cloud engines.
+  - Added bottom per-slide waveform timeline with continuous deck playback, one-click **Full MP3 + SRT** export, and Rust backend `export_ppt_slides` for **Per-Slide Split Export (`slide-01..N.mp3` + `manifest.json`)** across all 6 UI locales (`en`, `zh-CN`, `ja`, `ko`, `es`, `fr`).
+- **BYOK Cloud TTS & MCP Ecosystem Enhancements (`tts-core` + `tts-mcp` + Desktop)**:
+  - Added **ElevenLabs v3 (`fal-ai/elevenlabs/tts/eleven-v3`)** support in both Desktop Cloud TTS settings and `tts-core::cloud`.
+  - Shared `cloud-tts-config.json` (with `FAL_KEY` / `OPENAI_API_KEY` / `ELEVENLABS_API_KEY` / `MINIMAX_API_KEY` / `FISH_API_KEY` / `AZURE_SPEECH_KEY` env fallbacks) and `pronunciation-rules.json` between VoxFoundry Desktop and `edge-tts-mcp`.
+  - Expanded `edge-tts-mcp` with `get_cloud_tts_status`, `design_cloud_voice`, `clone_cloud_voice`, and `list_mcp_history` tools so AI agents can list/use BYOK cloud voices, design/clone voices, and inspect synthesis history directly.
+
+### 更新说明
+- **场景 8 · 软件 Demo / PPT 分页配音工作台（`PptDemoStudio` + `export_ppt_slides`）正式上线**：
+  - 在「场景中心」新增独立全屏 **软件 Demo / PPT 分页配音工作台**（与「我的文档」完全隔离，工程独立存储于 `scenarios/ppt-demo/<id>.json`），采用类 Keynote 三栏演讲者视图：左侧幻灯片缩略图列表（展示每页 `slide-01..N.mp3` 时长与状态，支持批量导入 Markdown 讲稿或多张幻灯片图片）；中央上方幻灯片预览（支持架构流程图 / 要点卡 / 性能基准 / 上传真实 PPT 截图），下方为配音讲稿编辑区；右侧为本页术语命中与单条试听面板。
+  - 内置 **科技与编程术语发音包**（含 `Tauri`、`Nginx`、`kubectl`、`Vite`、`SQLite`、`gRPC`、`Wasm`、`FFmpeg`、`ONNX`、`CI/CD` 等 20 条高频术语，支持按中/英音色智能切换并自定义扩展），讲稿内以 **紫色内联芯片** 高亮校准词；通过 `synthesize_document` 扩展 `extraPronunciationRules` 纳入 SHA-256 缓存指纹，真正做到 **只校准音频合成读音、不改动字幕原文**，全面兼容 Edge、本地声音克隆与 BYOK 云端引擎。
+  - 底部提供分页波形时间轴（支持单页试听与全课件连播）、一键 **导出整段 MP3 + SRT** 以及 Rust 后端 `export_ppt_slides` **按页码拆分导出 `slide-01..N.mp3` + `manifest.json`**，并补齐 6 国语言完整 i18n。
+- **BYOK 云端语音与 MCP 生态增强（`tts-core` + `tts-mcp` + 桌面端）**：
+  - 新增 **fal.ai ElevenLabs v3（`fal-ai/elevenlabs/tts/eleven-v3`）** 模型支持。
+  - 打通桌面端与 `edge-tts-mcp` 共享 `cloud-tts-config.json`（支持环境变量 API Key 回退）及 `pronunciation-rules.json` 发音词典。
+  - 为 `edge-tts-mcp` 新增 `get_cloud_tts_status`、`design_cloud_voice`、`clone_cloud_voice`、`list_mcp_history` 工具，方便 AI Agent 直接调用云端音色、声音设计/克隆与查询合成历史。
+
 ## v1.6.5
 
 ### What's Changed

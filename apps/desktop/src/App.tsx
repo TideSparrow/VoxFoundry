@@ -101,6 +101,7 @@ import { ShortVideoStudio } from "./components/ShortVideoStudio";
 import { BlogAudioStudio } from "./components/BlogAudioStudio";
 import { LanguageShadowingStudio } from "./components/LanguageShadowingStudio";
 import { AudiobookStudio } from "./components/AudiobookStudio";
+import { PptDemoStudio } from "./components/PptDemoStudio";
 import {
   getScenarioDefinition,
   type ScenarioDefinition,
@@ -6742,6 +6743,40 @@ export default function App() {
             )}
             {activeScenarioRoute.def.kind === "audiobook" && (
               <AudiobookStudio
+                locale={locale}
+                t={t}
+                isDark={isDark}
+                inTauri={inTauri}
+                allVoices={allVoices}
+                myVoices={myVoiceInfos}
+                favoriteVoices={favoriteVoices}
+                favoriteVoiceIds={favoriteVoiceSet}
+                recentVoices={recentVoices}
+                recommendedVoices={recommendedVoices}
+                otherVoices={otherVoices}
+                voiceAliases={voiceAliases}
+                loadingPreviewVoice={loadingPreviewVoice}
+                playingPreviewVoice={playingPreviewVoice}
+                onPreviewVoice={(v) => void handlePreviewVoice(v)}
+                onToggleFavoriteVoice={toggleFavoriteVoice}
+                onOpenRecordMyVoice={
+                  inTauri ? () => setRecordMyVoiceOpen(true) : undefined
+                }
+                onOpenCloudSettings={() => {
+                  setSettingsInitialSection("cloudtts");
+                  setSettingsOpen(true);
+                }}
+                defaultVoice={selectedVoice}
+                defaultRate={rate}
+                defaultPitch={pitch}
+                defaultExportDir={defaultExportDir || undefined}
+                initialProjectId={activeScenarioRoute.projectId}
+                onBack={closeScenarioModalSmoothly}
+                onSaveAsDocument={handleSaveScenarioAsDocument}
+              />
+            )}
+            {activeScenarioRoute.def.kind === "ppt-demo" && (
+              <PptDemoStudio
                 locale={locale}
                 t={t}
                 isDark={isDark}

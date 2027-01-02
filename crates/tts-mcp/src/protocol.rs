@@ -266,6 +266,10 @@ mod tests {
             names,
             vec![
                 "list_voices",
+                "get_cloud_tts_status",
+                "design_cloud_voice",
+                "clone_cloud_voice",
+                "list_mcp_history",
                 "synthesize_speech",
                 "synthesize_markdown",
                 "parse_markdown_script",

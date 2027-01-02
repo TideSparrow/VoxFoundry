@@ -435,3 +435,48 @@ export async function exportAudiobookChaptersBridge(params: {
     },
   });
 }
+
+export interface ExportPptSlideItem {
+  id: string;
+  index: number;
+  title: string;
+  fileName: string;
+  audioBase64: string;
+  durationSecs: number;
+  script?: string;
+}
+
+export interface ExportPptSlidesResult {
+  folderPath: string;
+  files: string[];
+  manifestPath: string;
+  fullMp3Path: string | null;
+  fullSrtPath: string | null;
+}
+
+export async function exportPptSlidesBridge(params: {
+  folderName: string;
+  deckTitle: string;
+  slides: ExportPptSlideItem[];
+  fullAudioBase64?: string;
+  fullSrtContent?: string;
+  outputDir?: string;
+}): Promise<ExportPptSlidesResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("Per-slide MP3 export requires the VoxFoundry desktop app.");
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<ExportPptSlidesResult>("export_ppt_slides", {
+    input: {
+      folderName: params.folderName,
+      deckTitle: params.deckTitle,
+      slides: params.slides.map((s) => ({
+        ...s,
+        script: s.script ?? "",
+      })),
+      fullAudioBase64: params.fullAudioBase64 ?? null,
+      fullSrtContent: params.fullSrtContent ?? null,
+      outputDir: params.outputDir ?? null,
+    },
+  });
+}

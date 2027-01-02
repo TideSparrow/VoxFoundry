@@ -490,6 +490,11 @@ export function CloudTtsSettingsPanel({
       labelZh: "ElevenLabs Multilingual v2",
       labelEn: "ElevenLabs Multilingual v2",
     },
+    {
+      id: "fal-ai/elevenlabs/tts/eleven-v3",
+      labelZh: "ElevenLabs v3 (eleven-v3)",
+      labelEn: "ElevenLabs v3 (eleven-v3)",
+    },
   ];
 
   function toggleFalModel(modelId: string) {

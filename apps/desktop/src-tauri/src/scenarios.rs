@@ -779,6 +779,153 @@ pub fn export_audiobook_chapters_to_dir(
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ExportPptSlideItem {
+    pub id: String,
+    pub index: usize,
+    pub title: String,
+    pub file_name: String,
+    pub audio_base64: String,
+    pub duration_secs: f64,
+    #[serde(default)]
+    pub script: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportPptSlidesInput {
+    pub folder_name: String,
+    pub deck_title: String,
+    pub slides: Vec<ExportPptSlideItem>,
+    #[serde(default)]
+    pub full_audio_base64: Option<String>,
+    #[serde(default)]
+    pub full_srt_content: Option<String>,
+    #[serde(default)]
+    pub output_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportPptSlidesResult {
+    pub folder_path: String,
+    pub files: Vec<String>,
+    pub manifest_path: String,
+    pub full_mp3_path: Option<String>,
+    pub full_srt_path: Option<String>,
+}
+
+/// Exports per-slide MP3 files (`slide-01.mp3` .. `slide-NN.mp3`), a `manifest.json` with
+/// slide timings & scripts, and optional full-deck MP3 + SRT files into `target_dir`.
+pub fn export_ppt_slides_to_dir(
+    target_dir: &Path,
+    input: &ExportPptSlidesInput,
+) -> Result<ExportPptSlidesResult, String> {
+    if input.slides.is_empty() {
+        return Err("No synthesized slides provided.".to_string());
+    }
+    std::fs::create_dir_all(target_dir)
+        .map_err(|e| format!("Failed to create PPT export folder: {e}"))?;
+
+    let mut written_files = Vec::with_capacity(input.slides.len());
+    let mut manifest_slides = Vec::with_capacity(input.slides.len());
+    let mut cursor_secs = 0.0_f64;
+
+    for (idx, slide) in input.slides.iter().enumerate() {
+        let clean_audio = slide
+            .audio_base64
+            .split_once(',')
+            .map(|(_, b)| b)
+            .unwrap_or(&slide.audio_base64);
+        let mp3_bytes = BASE64
+            .decode(clean_audio.trim())
+            .map_err(|e| format!("Invalid MP3 base64 for slide {}: {e}", idx + 1))?;
+
+        let stem_raw = slide
+            .file_name
+            .strip_suffix(".mp3")
+            .unwrap_or(&slide.file_name);
+        let safe_stem = sanitize_unicode_filename(stem_raw, &format!("slide-{:02}", idx + 1));
+        let file_name = format!("{safe_stem}.mp3");
+        let file_path = target_dir.join(&file_name);
+        std::fs::write(&file_path, &mp3_bytes)
+            .map_err(|e| format!("Failed to write slide MP3 {file_name}: {e}"))?;
+
+        let dur = if slide.duration_secs.is_finite() && slide.duration_secs > 0.0 {
+            (slide.duration_secs * 1000.0).round() / 1000.0
+        } else {
+            0.0
+        };
+        let start_secs = (cursor_secs * 1000.0).round() / 1000.0;
+        cursor_secs += dur;
+
+        written_files.push(file_path.display().to_string());
+        manifest_slides.push(serde_json::json!({
+            "id": slide.id,
+            "index": slide.index,
+            "title": slide.title,
+            "file": file_name,
+            "startSecs": start_secs,
+            "durationSecs": dur,
+            "script": slide.script,
+            "bytes": mp3_bytes.len(),
+        }));
+    }
+
+    let full_mp3_path = if let Some(raw_full) = input
+        .full_audio_base64
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        let clean = raw_full.split_once(',').map(|(_, b)| b).unwrap_or(raw_full);
+        let bytes = BASE64
+            .decode(clean.trim())
+            .map_err(|e| format!("Invalid full presentation MP3 base64: {e}"))?;
+        let p = target_dir.join("full-presentation.mp3");
+        std::fs::write(&p, bytes)
+            .map_err(|e| format!("Failed to write full-presentation.mp3: {e}"))?;
+        Some(p.display().to_string())
+    } else {
+        None
+    };
+
+    let full_srt_path = if let Some(srt) = input
+        .full_srt_content
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        let p = target_dir.join("full-presentation.srt");
+        std::fs::write(&p, srt.as_bytes())
+            .map_err(|e| format!("Failed to write full-presentation.srt: {e}"))?;
+        Some(p.display().to_string())
+    } else {
+        None
+    };
+
+    let manifest_path = target_dir.join("manifest.json");
+    let manifest_json = serde_json::to_vec_pretty(&serde_json::json!({
+        "generator": "VoxFoundry PPT & Demo Studio",
+        "deckTitle": input.deck_title,
+        "slideCount": manifest_slides.len(),
+        "totalDurationSecs": (cursor_secs * 1000.0).round() / 1000.0,
+        "fullMp3": full_mp3_path.as_ref().map(|_| "full-presentation.mp3"),
+        "fullSrt": full_srt_path.as_ref().map(|_| "full-presentation.srt"),
+        "slides": manifest_slides,
+    }))
+    .map_err(|e| format!("Failed to serialize PPT manifest: {e}"))?;
+    std::fs::write(&manifest_path, manifest_json)
+        .map_err(|e| format!("Failed to write manifest.json: {e}"))?;
+
+    Ok(ExportPptSlidesResult {
+        folder_path: target_dir.display().to_string(),
+        files: written_files,
+        manifest_path: manifest_path.display().to_string(),
+        full_mp3_path,
+        full_srt_path,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExportPodcastMasterInput {
     pub target_path: String,
     pub wav_base64: String,
@@ -1227,6 +1374,50 @@ mod tests {
         assert!(res.files[0].ends_with("01-第一章-雨夜来客.mp3"));
         assert!(Path::new(&res.manifest_path).exists());
         assert!(Path::new(res.offline_html_path.as_ref().unwrap()).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn export_ppt_slides_writes_per_slide_mp3_and_manifest() {
+        let root = temp_scenarios_dir("ppt-slides");
+        let res = export_ppt_slides_to_dir(
+            &root,
+            &ExportPptSlidesInput {
+                folder_name: "architecture-deck".into(),
+                deck_title: "产品架构发布课件".into(),
+                slides: vec![
+                    ExportPptSlideItem {
+                        id: "slide-1".into(),
+                        index: 1,
+                        title: "架构概览".into(),
+                        file_name: "slide-01.mp3".into(),
+                        audio_base64: BASE64.encode(b"SLIDE1_MP3"),
+                        duration_secs: 24.0,
+                        script: "Welcome to our Tauri architecture.".into(),
+                    },
+                    ExportPptSlideItem {
+                        id: "slide-2".into(),
+                        index: 2,
+                        title: "部署与集群更新".into(),
+                        file_name: "slide-02.mp3".into(),
+                        audio_base64: BASE64.encode(b"SLIDE2_MP3"),
+                        duration_secs: 18.0,
+                        script: "Nginx routes traffic into Kubernetes via kubectl.".into(),
+                    },
+                ],
+                full_audio_base64: Some(BASE64.encode(b"FULL_DECK_MP3")),
+                full_srt_content: Some("1\n00:00:00,000 --> 00:00:24,000\nWelcome\n".into()),
+                output_dir: None,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(res.files.len(), 2);
+        assert!(res.files[0].ends_with("slide-01.mp3"));
+        assert!(res.files[1].ends_with("slide-02.mp3"));
+        assert!(Path::new(&res.manifest_path).exists());
+        assert!(Path::new(res.full_mp3_path.as_ref().unwrap()).exists());
+        assert!(Path::new(res.full_srt_path.as_ref().unwrap()).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

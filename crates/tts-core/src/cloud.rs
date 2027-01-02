@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
@@ -9,6 +10,10 @@ use uuid::Uuid;
 use crate::edge::{BoundaryEvent, BoundaryKind, RawSynthesisOutput, SynthesizeRequest, VoiceInfo};
 use crate::engine::{parse_rate_multiplier, EngineFuture, TtsEngine};
 use crate::error::{Result, TtsError};
+use crate::mcp_history::APP_IDENTIFIER;
+
+pub const CLOUD_CONFIG_FILE_NAME: &str = "cloud-tts-config.json";
+pub const CLOUD_CONFIG_PATH_ENV: &str = "EDGE_TTS_CLOUD_CONFIG_PATH";
 
 pub const OPENAI_VOICE_PREFIX: &str = "openai:";
 pub const MINIMAX_VOICE_PREFIX: &str = "minimax:";
@@ -451,6 +456,7 @@ fn default_fal_enabled_models() -> Vec<String> {
         "bytedance/seed-tts/v3".to_string(),
         "fal-ai/minimax/speech-02-hd".to_string(),
         "fal-ai/elevenlabs/tts/multilingual-v2".to_string(),
+        "fal-ai/elevenlabs/tts/eleven-v3".to_string(),
     ]
 }
 
@@ -544,6 +550,152 @@ impl CloudTtsConfig {
             ),
         }
     }
+}
+
+/// Resolve the shared BYOK Cloud TTS config path used by both VoxFoundry Desktop
+/// and `edge-tts-mcp` (`com.tidesparrow.edgettsstudio/cloud-tts-config.json`).
+pub fn default_cloud_config_path() -> Option<PathBuf> {
+    if let Ok(override_path) = std::env::var(CLOUD_CONFIG_PATH_ENV) {
+        let trimmed = override_path.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join(APP_IDENTIFIER)
+                .join(CLOUD_CONFIG_FILE_NAME)
+        })
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("LOCALAPPDATA"))
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(|base| PathBuf::from(base).join(APP_IDENTIFIER).join(CLOUD_CONFIG_FILE_NAME))
+    }
+
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(xdg).join(APP_IDENTIFIER).join(CLOUD_CONFIG_FILE_NAME));
+        }
+        std::env::var_os("HOME").map(|home| {
+            PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join(APP_IDENTIFIER)
+                .join(CLOUD_CONFIG_FILE_NAME)
+        })
+    }
+}
+
+pub fn load_cloud_config_from(path: &Path) -> CloudTtsConfig {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return CloudTtsConfig::default();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+/// Load the shared Desktop/MCP `cloud-tts-config.json` from disk.
+pub fn load_cloud_config() -> CloudTtsConfig {
+    match default_cloud_config_path() {
+        Some(path) => load_cloud_config_from(&path),
+        None => CloudTtsConfig::default(),
+    }
+}
+
+/// Load `cloud-tts-config.json` and apply optional environment variable fallbacks
+/// (`FAL_KEY`, `OPENAI_API_KEY`, `ELEVENLABS_API_KEY`, `MINIMAX_API_KEY`,
+/// `FISH_API_KEY`, `AZURE_SPEECH_KEY`) when a provider has no key saved on disk.
+pub fn load_cloud_config_with_env() -> CloudTtsConfig {
+    let mut cfg = load_cloud_config();
+    if cfg.fal.api_key.trim().is_empty() {
+        if let Ok(key) = std::env::var("FAL_KEY") {
+            let trimmed = key.trim();
+            if !trimmed.is_empty() {
+                cfg.fal.api_key = trimmed.to_string();
+                cfg.fal.enabled = true;
+            }
+        }
+    }
+    if cfg.openai.api_key.trim().is_empty() {
+        if let Ok(key) = std::env::var("OPENAI_API_KEY") {
+            let trimmed = key.trim();
+            if !trimmed.is_empty() {
+                cfg.openai.api_key = trimmed.to_string();
+                cfg.openai.enabled = true;
+            }
+        }
+    }
+    if cfg.elevenlabs.api_key.trim().is_empty() {
+        if let Ok(key) = std::env::var("ELEVENLABS_API_KEY") {
+            let trimmed = key.trim();
+            if !trimmed.is_empty() {
+                cfg.elevenlabs.api_key = trimmed.to_string();
+                cfg.elevenlabs.enabled = true;
+            }
+        }
+    }
+    if cfg.minimax.api_key.trim().is_empty() {
+        if let Ok(key) = std::env::var("MINIMAX_API_KEY") {
+            let trimmed = key.trim();
+            if !trimmed.is_empty() {
+                cfg.minimax.api_key = trimmed.to_string();
+                cfg.minimax.enabled = true;
+            }
+        }
+    }
+    if cfg.fish.api_key.trim().is_empty() {
+        if let Ok(key) = std::env::var("FISH_API_KEY") {
+            let trimmed = key.trim();
+            if !trimmed.is_empty() {
+                cfg.fish.api_key = trimmed.to_string();
+                cfg.fish.enabled = true;
+            }
+        }
+    }
+    if cfg.azure.api_key.trim().is_empty() {
+        if let Ok(key) = std::env::var("AZURE_SPEECH_KEY") {
+            let trimmed = key.trim();
+            if !trimmed.is_empty() {
+                cfg.azure.api_key = trimmed.to_string();
+                cfg.azure.enabled = true;
+                if let Ok(region) = std::env::var("AZURE_SPEECH_REGION") {
+                    let r = region.trim();
+                    if !r.is_empty() {
+                        cfg.azure.region = r.to_string();
+                    }
+                }
+            }
+        }
+    }
+    cfg
+}
+
+pub fn save_cloud_config_to(path: &Path, config: &CloudTtsConfig) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let raw = serde_json::to_string_pretty(config)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    std::fs::write(path, raw)
+}
+
+pub fn save_cloud_config(config: &CloudTtsConfig) -> std::io::Result<()> {
+    let path = default_cloud_config_path().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "Unable to resolve cloud-tts-config.json path",
+        )
+    })?;
+    save_cloud_config_to(&path, config)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1803,7 +1955,15 @@ struct FalTtsResponse {
     #[serde(default)]
     audio: Option<FalAudioRef>,
     #[serde(default)]
+    audio_url: Option<FalAudioRef>,
+    #[serde(default)]
     detail: Option<serde_json::Value>,
+}
+
+impl FalTtsResponse {
+    fn into_audio(self) -> Option<FalAudioRef> {
+        self.audio.or(self.audio_url)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -2249,6 +2409,9 @@ impl FalTtsEngine {
                 "seed-tts-v3" => "bytedance/seed-tts/v3".to_string(),
                 "minimax-hd" => "fal-ai/minimax/speech-02-hd".to_string(),
                 "minimax-turbo" => "fal-ai/minimax/speech-02-turbo".to_string(),
+                "minimax-2.6-hd" => "fal-ai/minimax/speech-2.6-hd".to_string(),
+                "minimax-2.6-turbo" => "fal-ai/minimax/speech-2.6-turbo".to_string(),
+                "elevenlabs-v3" | "eleven-v3" => "fal-ai/elevenlabs/tts/eleven-v3".to_string(),
                 "elevenlabs-v2" => "fal-ai/elevenlabs/tts/multilingual-v2".to_string(),
                 "elevenlabs-turbo" => "fal-ai/elevenlabs/tts/turbo-v2.5".to_string(),
                 other => other.trim_start_matches('/').to_string(),
@@ -2290,6 +2453,12 @@ impl FalTtsEngine {
                     "speed": speed.clamp(0.5, 2.0),
                     "pitch": parse_pitch_semitones(pitch)
                 }
+            })
+        } else if model_path.contains("elevenlabs") && model_path.contains("eleven-v3") {
+            json!({
+                "text": text,
+                "voice": voice_id,
+                "stability": 0.5
             })
         } else if model_path.contains("elevenlabs") {
             json!({
@@ -2333,10 +2502,11 @@ impl FalTtsEngine {
         }
 
         let parsed: FalTtsResponse = resp.json().await.map_err(TtsError::Http)?;
-        let Some(audio_ref) = parsed.audio else {
+        let detail_fallback = parsed.detail.clone();
+        let Some(audio_ref) = parsed.into_audio() else {
             return Err(TtsError::InvalidRequest(format!(
                 "fal.ai ({model_path}) did not return an audio URL: {:?}",
-                parsed.detail
+                detail_fallback
             )));
         };
 
@@ -2701,7 +2871,10 @@ pub fn cloud_voices_for_config(config: &CloudTtsConfig) -> Vec<VoiceInfo> {
             }
         }
 
-        if models.iter().any(|m| m.contains("elevenlabs")) {
+        if models
+            .iter()
+            .any(|m| m.contains("elevenlabs") && !m.contains("eleven-v3"))
+        {
             let el_voices = [
                 ("fal:elevenlabs-v2:Rachel", "fal · ElevenLabs Rachel (v2)", "Female", "multilingual"),
                 ("fal:elevenlabs-v2:Aria", "fal · ElevenLabs Aria (v2)", "Female", "multilingual"),
@@ -2710,6 +2883,19 @@ pub fn cloud_voices_for_config(config: &CloudTtsConfig) -> Vec<VoiceInfo> {
                 ("fal:elevenlabs-v2:Charlie", "fal · ElevenLabs Charlie (v2)", "Male", "multilingual"),
             ];
             for (short_name, friendly, gender, locale) in el_voices {
+                out.push(make_cloud_voice(short_name, friendly, gender, locale, "Cloud:fal.ai"));
+            }
+        }
+
+        if models.iter().any(|m| m.contains("eleven-v3")) {
+            let el_v3_voices = [
+                ("fal:elevenlabs-v3:Rachel", "fal · ElevenLabs Rachel (v3)", "Female", "multilingual"),
+                ("fal:elevenlabs-v3:Aria", "fal · ElevenLabs Aria (v3)", "Female", "multilingual"),
+                ("fal:elevenlabs-v3:Sarah", "fal · ElevenLabs Sarah (v3)", "Female", "multilingual"),
+                ("fal:elevenlabs-v3:George", "fal · ElevenLabs George (v3)", "Male", "multilingual"),
+                ("fal:elevenlabs-v3:Charlie", "fal · ElevenLabs Charlie (v3)", "Male", "multilingual"),
+            ];
+            for (short_name, friendly, gender, locale) in el_v3_voices {
                 out.push(make_cloud_voice(short_name, friendly, gender, locale, "Cloud:fal.ai"));
             }
         }

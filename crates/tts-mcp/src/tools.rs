@@ -7,14 +7,22 @@ use serde_json::{json, Value};
 use tokio::sync::Mutex;
 use tts_core::{
     aligner::align_block_cues,
-    audio_post::{split_mp3_by_ranges, SplitAudioRange},
+    audio_post::{split_mp3_by_ranges, trim_mp3_edge_silence, SplitAudioRange},
+    cloud::{
+        clone_cloud_voice, cloud_voices_for_config, default_cloud_config_path, design_cloud_voice,
+        detect_cloud_provider, is_cloud_voice, is_fish_audio_voice, load_cloud_config,
+        load_cloud_config_with_env, save_cloud_config, strip_emotion_tags,
+        synthesize_cloud_request, CloudProvider, CloudTtsConfig,
+    },
     edge::{EdgeTtsClient, SynthesizeRequest, VoiceInfo},
     export::{to_cues_json, to_srt, to_vtt, CuesManifest},
     mcp_history::{
-        append_history_entry, build_text_preview, new_entry_id, now_epoch_ms, McpHistoryEntry,
+        append_history_entry, build_text_preview, load_history, new_entry_id, now_epoch_ms,
+        McpHistoryEntry,
     },
     parser::{compute_block_hash, parse_markdown_blocks, BlockKind, DocumentBlock, ParseOptions},
-    synthesize_markdown_document, CachedBlockAudio,
+    pronunciation::{apply_pronunciation_rules, load_pronunciation_rules},
+    synthesize_markdown_document_with_cloud, CachedBlockAudio,
 };
 
 const DEFAULT_VOICE: &str = "en-US-AndrewMultilingualNeural";
@@ -45,6 +53,7 @@ pub struct ToolState {
     client: EdgeTtsClient,
     voices_cache: Mutex<Option<Vec<VoiceInfo>>>,
     block_cache: Mutex<HashMap<String, CachedBlockAudio>>,
+    cloud_config_override: Option<CloudTtsConfig>,
 }
 
 impl Default for ToolState {
@@ -59,12 +68,34 @@ impl ToolState {
             client: EdgeTtsClient::new(),
             voices_cache: Mutex::new(None),
             block_cache: Mutex::new(HashMap::new()),
+            cloud_config_override: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn with_cloud_config(cloud_cfg: CloudTtsConfig) -> Self {
+        Self {
+            client: EdgeTtsClient::new(),
+            voices_cache: Mutex::new(None),
+            block_cache: Mutex::new(HashMap::new()),
+            cloud_config_override: Some(cloud_cfg),
+        }
+    }
+
+    fn load_effective_cloud_config(&self) -> CloudTtsConfig {
+        match &self.cloud_config_override {
+            Some(cfg) => cfg.clone(),
+            None => load_cloud_config_with_env(),
         }
     }
 
     pub async fn call_tool(&self, name: &str, arguments: Value) -> Result<Value, ToolError> {
         match name {
             "list_voices" => self.handle_list_voices(arguments).await,
+            "get_cloud_tts_status" => self.handle_get_cloud_tts_status().await,
+            "design_cloud_voice" => self.handle_design_cloud_voice(arguments).await,
+            "clone_cloud_voice" => self.handle_clone_cloud_voice(arguments).await,
+            "list_mcp_history" => self.handle_list_mcp_history(arguments).await,
             "synthesize_speech" => self.handle_synthesize_speech(arguments).await,
             "synthesize_markdown" => self.handle_synthesize_markdown(arguments).await,
             "parse_markdown_script" => self.handle_parse_markdown_script(arguments).await,
@@ -81,18 +112,55 @@ impl ToolState {
         let args: ListVoicesArgs = serde_json::from_value(arguments)
             .map_err(|e| ToolError::InvalidArgs(e.to_string()))?;
 
-        let voices = {
-            let mut guard = self.voices_cache.lock().await;
-            if args.refresh || guard.is_none() {
-                let fetched = self
-                    .client
-                    .list_voices()
-                    .await
-                    .map_err(|e| ToolError::Execution(format!("Failed to list voices: {e}")))?;
-                *guard = Some(fetched);
-            }
-            guard.as_ref().cloned().unwrap_or_default()
+        let provider_filter = args
+            .provider
+            .as_deref()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty() && s != "all");
+
+        let include_edge = match provider_filter.as_deref() {
+            None => true,
+            Some("edge") => true,
+            _ => false,
         };
+        let include_cloud = match provider_filter.as_deref() {
+            None => true,
+            Some("edge") => false,
+            _ => true,
+        };
+
+        let mut voices: Vec<VoiceInfo> = Vec::new();
+        if include_cloud {
+            let cloud_cfg = self.load_effective_cloud_config();
+            let mut cloud_voices = cloud_voices_for_config(&cloud_cfg);
+            if let Some(ref pf) = provider_filter {
+                if pf != "cloud" {
+                    let target_provider = CloudProvider::from_id(pf);
+                    cloud_voices.retain(|v| match (target_provider, detect_cloud_provider(&v.short_name)) {
+                        (Some(want), Some((got, _))) => want == got,
+                        _ => v.status.to_ascii_lowercase().contains(pf)
+                            || v.short_name.to_ascii_lowercase().starts_with(pf),
+                    });
+                }
+            }
+            voices.extend(cloud_voices);
+        }
+
+        if include_edge {
+            let edge_voices = {
+                let mut guard = self.voices_cache.lock().await;
+                if args.refresh || guard.is_none() {
+                    let fetched = self
+                        .client
+                        .list_voices()
+                        .await
+                        .map_err(|e| ToolError::Execution(format!("Failed to list voices: {e}")))?;
+                    *guard = Some(fetched);
+                }
+                guard.as_ref().cloned().unwrap_or_default()
+            };
+            voices.extend(edge_voices);
+        }
 
         let locale_filter = args.locale.as_deref().map(|s| s.trim().to_ascii_lowercase());
         let gender_filter = args.gender.as_deref().map(|s| s.trim().to_ascii_lowercase());
@@ -116,9 +184,11 @@ impl ToolState {
                         let hay_short = v.short_name.to_ascii_lowercase();
                         let hay_friendly = v.friendly_name.to_ascii_lowercase();
                         let hay_locale = v.locale.to_ascii_lowercase();
+                        let hay_status = v.status.to_ascii_lowercase();
                         if !hay_short.contains(q)
                             && !hay_friendly.contains(q)
                             && !hay_locale.contains(q)
+                            && !hay_status.contains(q)
                         {
                             return false;
                         }
@@ -139,6 +209,7 @@ impl ToolState {
                     "locale": v.locale,
                     "gender": v.gender,
                     "friendlyName": v.friendly_name,
+                    "provider": v.status,
                 })
             })
             .collect();
@@ -148,6 +219,205 @@ impl ToolState {
             "totalMatched": total_matched,
             "returned": returned.len(),
             "voices": returned,
+        }))
+    }
+
+    async fn handle_get_cloud_tts_status(&self) -> Result<Value, ToolError> {
+        let cfg = self.load_effective_cloud_config();
+        let cloud_voices = cloud_voices_for_config(&cfg);
+        let config_path = default_cloud_config_path()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+
+        Ok(json!({
+            "configPath": config_path,
+            "hasAnyEnabled": cfg.has_any_enabled(),
+            "availableCloudVoiceCount": cloud_voices.len(),
+            "providers": {
+                "fal": {
+                    "enabled": cfg.fal.enabled,
+                    "ready": cfg.fal.enabled && !cfg.fal.api_key.trim().is_empty(),
+                    "defaultModel": cfg.fal.default_model,
+                    "enabledModels": cfg.fal.enabled_models,
+                    "customVoiceCount": cfg.fal.custom_voices.len(),
+                    "voicePrefix": "fal:",
+                },
+                "openai": {
+                    "enabled": cfg.openai.enabled,
+                    "ready": cfg.openai.enabled && !cfg.openai.api_key.trim().is_empty(),
+                    "model": cfg.openai.model,
+                    "voicePrefix": "openai:",
+                },
+                "minimax": {
+                    "enabled": cfg.minimax.enabled,
+                    "ready": cfg.minimax.enabled && !cfg.minimax.api_key.trim().is_empty(),
+                    "model": cfg.minimax.model,
+                    "customVoiceCount": cfg.minimax.custom_voices.len(),
+                    "voicePrefix": "minimax:",
+                },
+                "azure": {
+                    "enabled": cfg.azure.enabled,
+                    "ready": cfg.azure.enabled && !cfg.azure.api_key.trim().is_empty(),
+                    "region": cfg.azure.region,
+                    "defaultStyle": cfg.azure.default_style,
+                    "voicePrefix": "azure:",
+                },
+                "fish": {
+                    "enabled": cfg.fish.enabled,
+                    "ready": cfg.fish.enabled && !cfg.fish.api_key.trim().is_empty(),
+                    "model": cfg.fish.model,
+                    "customVoiceCount": cfg.fish.custom_voices.len(),
+                    "voicePrefix": "fish:",
+                },
+                "doubao": {
+                    "enabled": cfg.doubao.enabled,
+                    "ready": cfg.doubao.enabled && !cfg.doubao.api_key.trim().is_empty(),
+                    "mode": cfg.doubao.mode,
+                    "resourceId": cfg.doubao.resource_id,
+                    "customVoiceCount": cfg.doubao.custom_voices.len(),
+                    "voicePrefix": "doubao:",
+                },
+                "elevenlabs": {
+                    "enabled": cfg.elevenlabs.enabled,
+                    "ready": cfg.elevenlabs.enabled && !cfg.elevenlabs.api_key.trim().is_empty(),
+                    "modelId": cfg.elevenlabs.model_id,
+                    "customVoiceCount": cfg.elevenlabs.custom_voices.len(),
+                    "voicePrefix": "elevenlabs:",
+                },
+            }
+        }))
+    }
+
+    async fn handle_design_cloud_voice(&self, arguments: Value) -> Result<Value, ToolError> {
+        let args: DesignCloudVoiceArgs = serde_json::from_value(arguments)
+            .map_err(|e| ToolError::InvalidArgs(e.to_string()))?;
+
+        let mut cfg = self.load_effective_cloud_config();
+        let preview_text = args.preview_text.as_deref().unwrap_or("");
+        let result = design_cloud_voice(&mut cfg, &args.name, &args.prompt, preview_text)
+            .await
+            .map_err(|e| ToolError::Execution(format!("Voice design failed: {e}")))?;
+
+        // Persist the newly registered custom voice to the shared disk config (without overwriting disk keys with env keys).
+        let mut disk_cfg = load_cloud_config();
+        if !disk_cfg
+            .fal
+            .custom_voices
+            .iter()
+            .any(|v| v.voice_id.trim() == result.voice_id)
+        {
+            disk_cfg.fal.custom_voices.push(tts_core::cloud::CustomCloudVoiceEntry {
+                name: args.name.trim().to_string(),
+                voice_id: result.voice_id.clone(),
+            });
+            let _ = save_cloud_config(&disk_cfg);
+        }
+
+        Ok(json!({
+            "provider": result.provider,
+            "voiceId": result.voice_id,
+            "shortName": result.short_name,
+            "displayName": result.display_name,
+            "previewAudioUrl": result.preview_audio_url,
+            "savedToConfig": true,
+        }))
+    }
+
+    async fn handle_clone_cloud_voice(&self, arguments: Value) -> Result<Value, ToolError> {
+        let args: CloneCloudVoiceArgs = serde_json::from_value(arguments)
+            .map_err(|e| ToolError::InvalidArgs(e.to_string()))?;
+
+        let provider = CloudProvider::from_id(&args.provider).ok_or_else(|| {
+            ToolError::InvalidArgs(format!(
+                "Unsupported provider `{}` (expected `fal`, `elevenlabs`, `minimax`, or `fish`)",
+                args.provider
+            ))
+        })?;
+
+        let audio_path = resolve_path(&args.audio_path)?;
+        let audio_bytes = tokio::fs::read(&audio_path).await.map_err(|e| {
+            ToolError::Execution(format!(
+                "Failed to read audio sample {}: {e}",
+                audio_path.display()
+            ))
+        })?;
+        let ext = audio_path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("wav");
+
+        let mut cfg = self.load_effective_cloud_config();
+        let result = clone_cloud_voice(&mut cfg, provider, &args.name, &audio_bytes, ext)
+            .await
+            .map_err(|e| ToolError::Execution(format!("Cloud voice clone failed: {e}")))?;
+
+        // Persist the cloned voice ID to disk config so Desktop and future MCP calls see it.
+        let mut disk_cfg = load_cloud_config();
+        match provider {
+            CloudProvider::Fal => {
+                if !disk_cfg.fal.custom_voices.iter().any(|v| v.voice_id == result.voice_id) {
+                    disk_cfg.fal.custom_voices.push(tts_core::cloud::CustomCloudVoiceEntry {
+                        name: args.name.trim().to_string(),
+                        voice_id: result.voice_id.clone(),
+                    });
+                }
+            }
+            CloudProvider::ElevenLabs => {
+                if !disk_cfg.elevenlabs.custom_voices.iter().any(|v| v.voice_id == result.voice_id) {
+                    disk_cfg.elevenlabs.custom_voices.push(tts_core::cloud::CustomCloudVoiceEntry {
+                        name: args.name.trim().to_string(),
+                        voice_id: result.voice_id.clone(),
+                    });
+                }
+            }
+            CloudProvider::MiniMax => {
+                if !disk_cfg.minimax.custom_voices.iter().any(|v| v.voice_id == result.voice_id) {
+                    disk_cfg.minimax.custom_voices.push(tts_core::cloud::CustomCloudVoiceEntry {
+                        name: args.name.trim().to_string(),
+                        voice_id: result.voice_id.clone(),
+                    });
+                }
+            }
+            CloudProvider::FishAudio => {
+                if !disk_cfg.fish.custom_voices.iter().any(|v| v.reference_id == result.voice_id) {
+                    disk_cfg.fish.custom_voices.push(tts_core::cloud::FishAudioVoiceEntry {
+                        name: args.name.trim().to_string(),
+                        reference_id: result.voice_id.clone(),
+                    });
+                }
+            }
+            _ => {}
+        }
+        let _ = save_cloud_config(&disk_cfg);
+
+        Ok(json!({
+            "provider": result.provider,
+            "voiceId": result.voice_id,
+            "shortName": result.short_name,
+            "displayName": result.display_name,
+            "savedToConfig": true,
+        }))
+    }
+
+    async fn handle_list_mcp_history(&self, arguments: Value) -> Result<Value, ToolError> {
+        let args: ListMcpHistoryArgs = serde_json::from_value(arguments)
+            .map_err(|e| ToolError::InvalidArgs(e.to_string()))?;
+
+        let mut entries = load_history();
+        if let Some(ref tool_filter) = args.tool {
+            let trimmed = tool_filter.trim();
+            if !trimmed.is_empty() {
+                entries.retain(|e| e.tool.eq_ignore_ascii_case(trimmed));
+            }
+        }
+        let total = entries.len();
+        let limit = args.limit.unwrap_or(20).clamp(1, 200);
+        entries.truncate(limit);
+
+        Ok(json!({
+            "total": total,
+            "returned": entries.len(),
+            "entries": entries,
         }))
     }
 
@@ -177,19 +447,33 @@ impl ToolState {
         let pitch = args.pitch.unwrap_or_else(|| DEFAULT_PITCH.to_string());
         let volume = args.volume.unwrap_or_else(|| DEFAULT_VOLUME.to_string());
 
+        let base_text = if is_fish_audio_voice(&voice) {
+            text.to_string()
+        } else {
+            strip_emotion_tags(text)
+        };
+        let rules = load_pronunciation_rules();
+        let spoken_text = apply_pronunciation_rules(&base_text, &rules);
+
         let req = SynthesizeRequest {
-            text: text.to_string(),
+            text: spoken_text,
             voice: voice.clone(),
             rate: rate.clone(),
             pitch: pitch.clone(),
             volume: volume.clone(),
         };
 
-        let output = self
-            .client
-            .synthesize(&req)
-            .await
-            .map_err(|e| ToolError::Execution(format!("Edge TTS synthesis failed: {e}")))?;
+        let output = if is_cloud_voice(&voice) {
+            let cloud_cfg = self.load_effective_cloud_config();
+            synthesize_cloud_request(&cloud_cfg, &req)
+                .await
+                .map_err(|e| ToolError::Execution(format!("Cloud TTS synthesis failed: {e}")))?
+        } else {
+            self.client
+                .synthesize(&req)
+                .await
+                .map_err(|e| ToolError::Execution(format!("Edge TTS synthesis failed: {e}")))?
+        };
 
         tokio::fs::write(&output_path, &output.audio_mp3)
             .await
@@ -366,14 +650,21 @@ impl ToolState {
                 .unwrap_or_else(|| DEFAULT_PITCH.to_string()),
         };
 
+        let cloud_cfg = self.load_effective_cloud_config();
+        let rules = load_pronunciation_rules();
         let result = {
             let mut cache_guard = self.block_cache.lock().await;
-            synthesize_markdown_document(
+            synthesize_markdown_document_with_cloud(
                 &self.client,
+                None,
+                Some(&cloud_cfg),
+                &rules,
                 &title,
                 &markdown,
                 &options,
                 &mut cache_guard,
+                None,
+                |_| {},
             )
             .await
             .map_err(|e| ToolError::Execution(format!("Markdown synthesis failed: {e}")))?
@@ -615,12 +906,33 @@ fn sanitize_base_name(raw: &str) -> String {
 
 #[derive(Debug, Deserialize)]
 struct ListVoicesArgs {
+    provider: Option<String>,
     locale: Option<String>,
     gender: Option<String>,
     search: Option<String>,
     limit: Option<usize>,
     #[serde(default)]
     refresh: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct DesignCloudVoiceArgs {
+    name: String,
+    prompt: String,
+    preview_text: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CloneCloudVoiceArgs {
+    provider: String,
+    name: String,
+    audio_path: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListMcpHistoryArgs {
+    limit: Option<usize>,
+    tool: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1069,18 +1381,31 @@ impl ToolState {
             default_pitch: default_pitch.to_string(),
         };
 
-        let result = {
+        let cloud_cfg = self.load_effective_cloud_config();
+        let rules = load_pronunciation_rules();
+        let mut result = {
             let mut cache = self.block_cache.lock().await;
-            synthesize_markdown_document(
+            synthesize_markdown_document_with_cloud(
                 &self.client,
+                None,
+                Some(&cloud_cfg),
+                &rules,
                 &project.title,
                 &markdown,
                 &parse_options,
                 &mut cache,
+                None,
+                |_| {},
             )
             .await
             .map_err(|e| ToolError::Execution(format!("Scenario synthesis failed: {e}")))?
         };
+
+        if let Some(trim_ms) = project.rules.silence_trim_ms {
+            if trim_ms > 0 {
+                result.audio_mp3 = trim_mp3_edge_silence(&result.audio_mp3, trim_ms);
+            }
+        }
 
         let mp3_path = output_dir.join(format!("{base_name}.mp3"));
         tokio::fs::write(&mp3_path, &result.audio_mp3)
@@ -1219,10 +1544,16 @@ pub fn tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "list_voices",
-            "description": "List available Microsoft Edge Neural TTS voices (300+ free voices, no API key). Supports filtering by locale prefix (e.g. 'zh-CN', 'en-US', 'ja'), gender ('Male'/'Female'), or keyword search.",
+            "description": "List available Microsoft Edge Neural TTS voices (300+ free voices) AND enabled BYOK Cloud TTS voices (fal.ai, OpenAI, MiniMax, Azure, Fish Audio, Doubao, ElevenLabs). Supports filtering by provider, locale prefix, gender, or keyword search.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "provider": {
+                        "type": "string",
+                        "enum": ["all", "edge", "cloud", "fal", "openai", "minimax", "azure", "fish", "doubao", "elevenlabs"],
+                        "default": "all",
+                        "description": "Optional engine filter. Use 'cloud' or a specific provider like 'fal' to list only BYOK cloud voices without fetching Edge catalog; use 'edge' for free Edge voices only."
+                    },
                     "locale": {
                         "type": "string",
                         "description": "Case-insensitive locale prefix filter, e.g. 'zh-CN', 'zh', 'en-US', 'ja-JP'."
@@ -1234,7 +1565,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     },
                     "search": {
                         "type": "string",
-                        "description": "Case-insensitive substring match against voice shortName, friendlyName, or locale."
+                        "description": "Case-insensitive substring match against voice shortName, friendlyName, locale, or provider."
                     },
                     "limit": {
                         "type": "integer",
@@ -1246,7 +1577,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     "refresh": {
                         "type": "boolean",
                         "default": false,
-                        "description": "Bypass in-memory voice catalog cache and re-fetch from Edge."
+                        "description": "Bypass in-memory Edge voice catalog cache and re-fetch from Edge."
                     }
                 }
             },
@@ -1257,8 +1588,101 @@ pub fn tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "get_cloud_tts_status",
+            "description": "Inspect configured BYOK Cloud TTS providers (fal.ai, OpenAI, MiniMax, Azure, Fish Audio, Doubao, ElevenLabs) loaded from VoxFoundry Desktop settings or environment variables, without exposing API keys.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            },
+            "annotations": {
+                "readOnlyHint": true,
+                "idempotentHint": true,
+                "openWorldHint": false
+            }
+        }),
+        json!({
+            "name": "design_cloud_voice",
+            "description": "Design a brand-new synthetic voice from a natural-language persona description via fal.ai (`fal-ai/minimax/voice-design`), automatically register it into VoxFoundry Desktop/MCP config, and return the ready-to-use `fal:minimax-hd:<custom_voice_id>` and preview MP3 URL.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["name", "prompt"],
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Display name for the designed voice."
+                    },
+                    "prompt": {
+                        "type": "string",
+                        "description": "Natural-language description of the target voice persona (age, gender, tone, pacing, accent, vibe)."
+                    },
+                    "preview_text": {
+                        "type": "string",
+                        "description": "Optional sample sentence to synthesize for the voice preview."
+                    }
+                }
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "openWorldHint": true
+            }
+        }),
+        json!({
+            "name": "clone_cloud_voice",
+            "description": "Clone a voice from a local audio sample (wav/mp3/m4a) using an enabled BYOK cloud provider (`fal`, `elevenlabs`, `minimax`, or `fish`), register the cloned voice into VoxFoundry Desktop/MCP config, and return the ready-to-use voice ID.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["provider", "name", "audio_path"],
+                "properties": {
+                    "provider": {
+                        "type": "string",
+                        "enum": ["fal", "elevenlabs", "minimax", "fish"],
+                        "description": "Target BYOK cloud provider for voice cloning."
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "Display name for the cloned voice."
+                    },
+                    "audio_path": {
+                        "type": "string",
+                        "description": "Local path to a reference audio file (.wav, .mp3, or .m4a)."
+                    }
+                }
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "openWorldHint": true
+            }
+        }),
+        json!({
+            "name": "list_mcp_history",
+            "description": "List recent audio generations recorded in the shared VoxFoundry Desktop / MCP history log (audio paths, voices, durations, written subtitle files).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 200,
+                        "default": 20,
+                        "description": "Maximum number of history entries to return (newest first)."
+                    },
+                    "tool": {
+                        "type": "string",
+                        "description": "Optional filter by MCP tool name (e.g. 'synthesize_speech', 'synthesize_markdown', 'synthesize_scenario_project')."
+                    }
+                }
+            },
+            "annotations": {
+                "readOnlyHint": true,
+                "idempotentHint": true,
+                "openWorldHint": false
+            }
+        }),
+        json!({
             "name": "synthesize_speech",
-            "description": "Synthesize plain text into an MP3 audio file using free Microsoft Edge Neural TTS, with optional sentence-aligned SRT, VTT, and cues.json subtitle files.",
+            "description": "Synthesize plain text into an MP3 audio file using free Microsoft Edge Neural TTS OR any configured BYOK Cloud TTS engine (`fal:`, `openai:`, `minimax:`, `azure:`, `fish:`, `doubao:`, `elevenlabs:`), with automatic pronunciation dictionary rules and optional sentence-aligned SRT, VTT, and cues.json subtitle files.",
             "inputSchema": {
                 "type": "object",
                 "required": ["text", "output_path"],
@@ -1274,7 +1698,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     "voice": {
                         "type": "string",
                         "default": "en-US-AndrewMultilingualNeural",
-                        "description": "Edge Neural voice shortName (e.g. 'zh-CN-XiaoxiaoNeural', 'zh-CN-YunxiNeural', 'en-US-AndrewMultilingualNeural', 'ja-JP-NanamiNeural'). Call `list_voices` to browse all voices."
+                        "description": "Edge Neural voice shortName (e.g. 'zh-CN-XiaoxiaoNeural', 'en-US-AndrewMultilingualNeural') OR a BYOK cloud voice ID (e.g. 'fal:elevenlabs-v3:Rachel', 'fal:seed-tts-v3:tuanzi_zh', 'fal:minimax-hd:Wise_Woman', 'fal:<any-fal-model-path>:<voice>', 'openai:alloy', 'elevenlabs:<voice_id>', 'azure:zh-CN-XiaoxiaoNeural@cheerful'). Call `list_voices` or `get_cloud_tts_status` to inspect available voices."
                     },
                     "rate": {
                         "type": "string",
@@ -1534,7 +1958,7 @@ mod tests {
 
     #[tokio::test]
     async fn list_voices_filters_by_locale_gender_search_and_limit() {
-        let state = ToolState::new();
+        let state = ToolState::with_cloud_config(CloudTtsConfig::default());
         {
             let mut guard = state.voices_cache.lock().await;
             *guard = Some(vec![
@@ -1578,6 +2002,32 @@ mod tests {
         assert_eq!(res["totalCatalog"], 3);
         assert_eq!(res["totalMatched"], 1);
         assert_eq!(res["voices"][0]["shortName"], "zh-CN-XiaoxiaoNeural");
+    }
+
+    #[tokio::test]
+    async fn list_voices_and_status_expose_enabled_fal_cloud_voices_including_eleven_v3() {
+        let mut cfg = CloudTtsConfig::default();
+        cfg.fal.enabled = true;
+        cfg.fal.api_key = "test-key:test-secret".to_string();
+        let state = ToolState::with_cloud_config(cfg);
+
+        let status = state
+            .call_tool("get_cloud_tts_status", json!({}))
+            .await
+            .expect("get_cloud_tts_status should succeed");
+        assert_eq!(status["hasAnyEnabled"], true);
+        assert_eq!(status["providers"]["fal"]["ready"], true);
+
+        let res = state
+            .call_tool(
+                "list_voices",
+                json!({ "provider": "fal", "search": "elevenlabs-v3" }),
+            )
+            .await
+            .expect("list_voices with provider=fal should succeed without network");
+        assert!(res["totalMatched"].as_u64().unwrap_or(0) >= 1);
+        let first_voice = res["voices"][0]["shortName"].as_str().unwrap_or("");
+        assert!(first_voice.starts_with("fal:elevenlabs-v3:"));
     }
 
     #[tokio::test]

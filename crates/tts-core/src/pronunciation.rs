@@ -1,5 +1,12 @@
+use std::path::{Path, PathBuf};
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use crate::mcp_history::APP_IDENTIFIER;
+
+pub const PRONUNCIATION_RULES_FILE_NAME: &str = "pronunciation-rules.json";
+pub const PRONUNCIATION_RULES_PATH_ENV: &str = "EDGE_TTS_PRONUNCIATION_RULES_PATH";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +106,71 @@ pub fn compute_rules_fingerprint(rules: &[PronunciationRule]) -> String {
         hasher.update(b"\x1e");
     }
     hex::encode(hasher.finalize())[..12].to_string()
+}
+
+/// Resolve the shared pronunciation rules path (`com.tidesparrow.edgettsstudio/pronunciation-rules.json`).
+pub fn default_pronunciation_rules_path() -> Option<PathBuf> {
+    if let Ok(override_path) = std::env::var(PRONUNCIATION_RULES_PATH_ENV) {
+        let trimmed = override_path.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join(APP_IDENTIFIER)
+                .join(PRONUNCIATION_RULES_FILE_NAME)
+        })
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("LOCALAPPDATA"))
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(|base| {
+                PathBuf::from(base)
+                    .join(APP_IDENTIFIER)
+                    .join(PRONUNCIATION_RULES_FILE_NAME)
+            })
+    }
+
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+            return Some(
+                PathBuf::from(xdg)
+                    .join(APP_IDENTIFIER)
+                    .join(PRONUNCIATION_RULES_FILE_NAME),
+            );
+        }
+        std::env::var_os("HOME").map(|home| {
+            PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join(APP_IDENTIFIER)
+                .join(PRONUNCIATION_RULES_FILE_NAME)
+        })
+    }
+}
+
+pub fn load_pronunciation_rules_from(path: &Path) -> Vec<PronunciationRule> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+pub fn load_pronunciation_rules() -> Vec<PronunciationRule> {
+    match default_pronunciation_rules_path() {
+        Some(path) => load_pronunciation_rules_from(&path),
+        None => Vec::new(),
+    }
 }
 
 #[cfg(test)]

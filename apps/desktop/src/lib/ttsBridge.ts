@@ -832,6 +832,13 @@ export async function synthesizeDocumentBridge(params: {
   defaultRate: string;
   defaultPitch: string;
   forceRefresh?: boolean;
+  extraPronunciationRules?: Array<{
+    id: string;
+    pattern: string;
+    replacement: string;
+    enabled: boolean;
+    caseSensitive: boolean;
+  }>;
 }): Promise<SynthesisResponse> {
   if (isTauriRuntime()) {
     const raw = await invoke<{

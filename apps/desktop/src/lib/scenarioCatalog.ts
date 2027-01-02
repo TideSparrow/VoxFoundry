@@ -195,6 +195,31 @@ export const SCENARIO_CATALOG: ScenarioDefinition[] = [
       fr: "Découpage auto par chapitres · Voix narrateur/dialogue · MP3 par chapitre et lecteur mobile hors-ligne",
     },
   },
+  {
+    kind: "ppt-demo",
+    category: "dev",
+    tier: 2,
+    exportProfile: "ppt-demo:v1:%7B%22rate%22%3A1%2C%22pause%22%3A350%2C%22techPack%22%3Atrue%2C%22split%22%3Atrue%7D",
+    accent: "#3b82f6",
+    targetVersion: "v1.7.0",
+    ready: true,
+    titles: {
+      en: "Software Demo & PPT Slide Voiceover",
+      "zh-CN": "软件 Demo / PPT 分页配音",
+      ja: "ソフトDemo・PPTスライド別ナレーション",
+      ko: "소프트웨어 데모 / PPT 슬라이드별 더빙",
+      es: "Voz en Off por Diapositiva PPT y Demo",
+      fr: "Voix Off par Diapositive PPT & Démo",
+    },
+    subtitles: {
+      en: "Keynote presenter view · Tech pronunciation chips (audio-only, captions intact) · Split slide-01..N.mp3",
+      "zh-CN": "类 Keynote 演讲者视图 · 内置科技/编程术语发音包（紫色芯片只改读音不改字幕）· 按页导出 slide-01..N.mp3",
+      ja: "Keynote発表者ビュー・技術用語発音パック（字幕原文維持）・スライド別 slide-01..N.mp3 一括出力",
+      ko: "Keynote 발표자 뷰 · 기술/코딩 용어 발음 팩(자막 원문 유지) · 슬라이드별 slide-01..N.mp3 내보내기",
+      es: "Vista tipo Keynote · Pack de pronunciación técnica sin alterar subtítulos · Exporta slide-01..N.mp3",
+      fr: "Vue présentateur Keynote · Pack de prononciation tech sans modifier les sous-titres · Export slide-01..N.mp3",
+    },
+  },
 ];
 
 export function getReadyScenarios(): ScenarioDefinition[] {

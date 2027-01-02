@@ -215,6 +215,7 @@ export function defaultCloudTtsConfig(): CloudTtsConfig {
         "bytedance/seed-tts/v3",
         "fal-ai/minimax/speech-02-hd",
         "fal-ai/elevenlabs/tts/multilingual-v2",
+        "fal-ai/elevenlabs/tts/eleven-v3",
       ],
       voiceInstruction: "",
       customVoices: [],

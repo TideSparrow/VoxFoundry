@@ -426,6 +426,23 @@ export const ScenarioCenterPanel: React.FC<ScenarioCenterPanelProps> = ({
                             </span>
                           </div>
                         </div>
+                      ) : def.kind === "ppt-demo" ? (
+                        <div className="absolute inset-0">
+                          <img
+                            src="/scenarios/ppt-demo-preview.jpg"
+                            alt={def.titles[locale]}
+                            className="h-full w-full object-cover object-center transition duration-300 group-hover:scale-[1.03]"
+                          />
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/25" />
+                          <div className="absolute left-3 right-3 top-3 flex items-center justify-between">
+                            <span className="rounded-full border border-violet-400/45 bg-zinc-950/75 px-2.5 py-0.5 font-mono text-[10px] font-medium text-violet-300 backdrop-blur-sm">
+                              {locale === "zh-CN" ? "科技术语词典 · 紫色芯片" : "Tech Dict · Inline Chips"}
+                            </span>
+                            <span className="rounded-full border border-blue-400/40 bg-zinc-950/75 px-2.5 py-0.5 font-mono text-[10px] font-medium text-blue-300 backdrop-blur-sm">
+                              slide-01..N.mp3
+                            </span>
+                          </div>
+                        </div>
                       ) : (
                         <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">
                           <Sparkles className="h-6 w-6 opacity-50" />
